@@ -187,18 +187,20 @@ module tt_um_aryaaupa_rosetta #(
           end
         end
         assign e_mask[e] = pin_mask;
+        assign e_txcnt[e][2] = 1'b0;
+        assign e_rxcnt[e][2] = 1'b0;
 
         // ---- FIFOs
         wire host_push = sel_data && bus_waddr[3:0] == 4'h3;
         wire host_pop  = bus_re && bus_re_addr[15:4] == (12'h200 + e) && bus_re_addr[3:0] == 4'h7;
         wire        tx_empty, tx_full, rx_empty, rx_full, tx_pop, rx_push;
         wire [31:0] tx_head, rx_data;
-        rosetta_fifo txf (.clk(clk), .rst_n(rstn), .push(host_push), .din({bus_wdata, tx_stage}),
+        rosetta_fifo #(.DEPTH_LOG2(1)) txf (.clk(clk), .rst_n(rstn), .push(host_push), .din({bus_wdata, tx_stage}),
                           .pop(tx_pop), .head(tx_head), .empty(tx_empty), .full(tx_full),
-                          .count(e_txcnt[e]));
-        rosetta_fifo rxf (.clk(clk), .rst_n(rstn), .push(rx_push), .din(rx_data),
+                          .count(e_txcnt[e][1:0]));
+        rosetta_fifo #(.DEPTH_LOG2(1)) rxf (.clk(clk), .rst_n(rstn), .push(rx_push), .din(rx_data),
                           .pop(host_pop), .head(e_rxhead[e]), .empty(rx_empty), .full(rx_full),
-                          .count(e_rxcnt[e]));
+                          .count(e_rxcnt[e][1:0]));
 
         // ---- instruction fetch: from the bank, only if this engine owns it
         wire [1:0] bank = e_pc[e][6:5];
