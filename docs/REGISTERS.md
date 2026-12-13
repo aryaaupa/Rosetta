@@ -91,6 +91,15 @@ Reset value of every field is 0, except `OUT_RIGHT` = 1.
 | P8–P12 | `ui_in[3..7]` | inputs |
 | P13–P18 | `uo_out[2..7]` | outputs; engines read back the driven value |
 
+Output-only pins (P13–P18) are **low from reset until firmware drives
+them**. Put active-low signals that must idle high (SPI `CS_n`, a UART TX
+that must not send a break) on a bidirectional pin, which floats until its
+direction is set, or accept the low period before the engine starts.
+
+Firmware that enables an open-drain output must set the data to 1 before
+setting the direction, otherwise the line dips low for one tick (on I2C,
+that is a false START). `firmware/i2c_master.ros` shows the order.
+
 All pin inputs pass through a 2-flop synchroniser. When several engines have
 a pin in `PIN_MASK`, the highest-numbered engine drives it. A pin in no mask
 is an input (bidirectional) or low (output-only).

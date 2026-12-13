@@ -1,0 +1,40 @@
+; UART receiver, 8N1, LSB first. Samples the middle of every bit, timed
+; from the start-bit edge by deadlines (no oversampling loop).
+; Pins: IN_BASE = RX pin, JMP_PIN = RX pin. Config: IN_RIGHT = 1.
+; TX FIFO: first word = ticks per bit (>= 8).
+; RX FIFO: one word per good frame, byte in bits 7:0. Frames whose stop
+; bit is low (framing error) are dropped.
+.program uart_rx
+        pull  block
+        out   y, 16            ; Y = ticks per bit
+        mov   x, y
+        shr   x, 1             ; X = half a bit
+.wrap_target
+        wait  0 edge 0         ; falling edge = start bit
+        tick  now+x            ; DL = middle of the start bit
+        mov   x, y             ; X = one bit
+        tick  dl+x, wait       ; bit 0 ... bit 7, each sampled at its middle
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait
+        in    pins, 1
+        tick  dl+x, wait       ; middle of the stop bit
+        jmp   pin, good
+        mov   isr, null        ; framing error: drop the byte
+        jmp   next
+good:   in    null, 24         ; byte from ISR[31:24] down to [7:0]
+        push  block
+next:   mov   x, y
+        shr   x, 1
+.wrap

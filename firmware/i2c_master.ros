@@ -1,0 +1,43 @@
+; I2C master (write side), open-drain. Clock stretching supported.
+; Pins: P(base) = SDA via SET window (base, count 2) and OUT window
+;       (base, count 1); SCL = base+1 via side-set. IN_BASE = SDA.
+; Open-drain enabled on both pins. Config: OUT_RIGHT = 1, IN_RIGHT = 0.
+; TX word: bits 7:0 byte, bit 8 = START (or repeated START) first,
+;          bit 9 = STOP after.
+; RX word per byte: bit 0 = SDA during the ACK clock (0 = ACK, 1 = NACK).
+; Bit time = 18 engine ticks; set DIV for 100 or 400 kHz.
+.program i2c_master
+.side_set 1
+.define D 7
+        set   pins, 3       side 1     ; lines high BEFORE enabling drivers,
+        set   pindirs, 3    side 1     ; else SDA dips low with SCL high (a false START)
+idle:   pull  block         side 1     ; bus idle: SCL high
+        out   x, 8          side 1
+        out   y, 1          side 1
+        jmp   !y, nostart   side 1
+start:  set   pins, 1       side 0 [D] ; SDA released while SCL low
+        set   pins, 1       side 1 [D] ; SCL high
+        set   pins, 0       side 1 [D] ; SDA falls while SCL high: START
+nostart: out  y, 1          side 0 [D] ; Y = STOP flag; SCL low
+        mov   osr, ::x      side 0     ; bit-reverse: MSB first
+        out   null, 24      side 0
+        set   x, 7          side 0
+bit:    out   pins, 1       side 0 [D] ; SDA = bit while SCL low
+        nop                 side 1 [D] ; release SCL
+        wait  1 gpio 1      side 1     ; clock stretching: wait for SCL high
+        jmp   x--, bit      side 0
+        set   pins, 1       side 0 [D] ; release SDA for the ACK bit
+        nop                 side 1 [D]
+        wait  1 gpio 1      side 1
+        in    pins, 1       side 1     ; sample ACK
+        push  block         side 1
+        jmp   !y, held      side 0 [D] ; SCL low; delay applies on both paths
+        set   pins, 0       side 0 [D] ; SDA low
+        nop                 side 1 [D] ; SCL high
+        set   pins, 1       side 1 [D] ; SDA rises while SCL high: STOP
+        jmp   idle          side 1
+held:   pull  block         side 0     ; no STOP: keep SCL low between bytes
+        out   x, 8          side 0
+        out   y, 1          side 0
+        jmp   !y, nostart   side 0
+        jmp   start         side 0

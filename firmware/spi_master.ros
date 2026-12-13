@@ -1,0 +1,20 @@
+; SPI master, mode 0, 8 bits, MSB first, one byte per TX FIFO word
+; (bits 7:0), the byte read back from MISO goes to the RX FIFO.
+; Pins: SET window = CS_n (1 pin), OUT window = MOSI (1 pin),
+;       side-set = SCK (1 pin), IN_BASE = MISO.
+; Config: OUT_RIGHT = 0 (MSB first), IN_RIGHT = 0.
+; SCK period = 6 engine ticks; scale with DIV.
+.program spi_master
+.side_set 1
+        set   pins, 1       side 0     ; CS_n idle high
+.wrap_target
+        pull  block         side 0
+        set   pins, 0       side 0     ; CS_n low
+        out   null, 24      side 0     ; byte to OSR[31:24]
+        set   y, 7          side 0
+bit:    out   pins, 1       side 0 [2] ; MOSI changes while SCK is low
+        in    pins, 1       side 1 [1] ; SCK rises; MISO sampled on the same tick
+        jmp   y--, bit      side 1
+        push  block         side 0
+        set   pins, 1       side 0 [2] ; CS_n high
+.wrap

@@ -142,6 +142,9 @@ class Assembler:
         max_delay = (1 << (5 - sb)) - 1
         if not 0 <= delay <= max_delay:
             raise AsmError(f"line {lineno}: delay {delay} out of range 0..{max_delay}")
+        if side is None and sb:
+            raise AsmError(f"line {lineno}: .side_set is in use, so every instruction needs "
+                           f"'side N' (side-set drives the pins on every instruction)")
         if side is not None:
             if sb == 0:
                 raise AsmError(f"line {lineno}: 'side' used but .side_set is 0")
