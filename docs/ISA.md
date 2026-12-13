@@ -1,4 +1,4 @@
-# Rosetta ISA — Draft v0.1
+# Rosetta ISA — Draft v0.2
 
 Status: **draft, open for review.** Field widths and encodings will change while
 the RTL is built; every change is recorded in the changelog at the bottom.
@@ -271,15 +271,30 @@ engine configuration, bit-pipe configuration, FIFOs, debug. Debug supports
 halt, single-step, `PC/X/Y/ISR/OSR/NOW/DL` readback and instruction injection
 (`EXEC`). Full register map: `docs/REGISTERS.md` (to be written).
 
-## 8. Open questions
+## 8. Decisions (from the competition page and Tiny Tapeout docs)
 
-- Is 4 × 32-word banks enough, or should one bank be an IHP SRAM macro? The
-  macro is far denser but is not yet proven in silicon on CMOS5L.
-- Does 48 MHz close with four engines plus LUT cells? If not: three engines,
-  or a registered pin path (adds one documented cycle of latency).
-- 10BASE-T TX needs 3 clocks per Manchester half-bit at 60 MHz. Decide whether
-  to target it or keep it as a typical-corner stretch demo.
+- **Instruction memory is flip-flops, not an SRAM macro.** The competition page
+  says there is no CMOS5L silicon back yet, and Tiny Tapeout's own CMOS5L SRAM
+  example says its power scheme is not proven in silicon. Winners get their chip
+  on a board, so a dead memory would mean a dead demo. 4 × 32 × 20 bits is about
+  2,560 flops, roughly a tenth of the 8x4 area.
+- **Clock target 48 MHz, four engines, engine count is a parameter.** Tiny
+  Tapeout confirmed 60 MHz is fine for the board clock and estimates pad output
+  up to ~66 MHz, so pins are not the limit. 48 MHz gives exactly 32 clocks per
+  low-speed USB bit. Another public entry with four PIO-style engines on 8x4
+  reports 38 MHz worst case and ~62 MHz typical, so 48 MHz is plausible but
+  not certain. `NUM_ENGINES` is a parameter: if the first full layout run (end
+  of week 2) misses timing, drop to three engines rather than lowering the clock.
+- **10BASE-T is out of scope.** At 48 MHz a 50 ns Manchester half-bit is 2.4
+  clocks, so the jitter is too large; it needs exactly 60 MHz, and the
+  competition page notes 10BASE-T needs about ±100 ppm, possibly a dedicated
+  oscillator (the tested board measured +92 ppm). Low-speed USB, which fits
+  48 MHz exactly, is the stretch goal instead. The ISA does not prevent a
+  60 MHz Ethernet experiment on silicon later.
+- **Gate-level simulation is part of the test suite.** The competition page
+  strongly recommends it to catch design and tool errors.
 
 ## Changelog
 
 - v0.1 (2026-12-13): first draft.
+- v0.2 (2026-12-13): open questions resolved (§8).
