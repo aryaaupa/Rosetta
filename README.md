@@ -3,7 +3,7 @@
 Entry for the [Jane Street protocol emulator ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/),
 built on Tiny Tapeout for IHP 130 nm SG13CMOS5L, 8x4 tiles, 48 MHz target.
 
-Rosetta speaks hardware protocols from firmware. Four cycle-exact I/O engines
+Rosetta speaks hardware protocols from firmware. Three cycle-exact I/O engines
 run small programs; each engine has a **programmable bit pipe** (a generic
 CRC/LFSR unit, a run-length detector and four LUT4 cells) so line codes,
 bit stuffing and frame checks are configuration, not silicon. No block on the
@@ -46,19 +46,29 @@ test/engine engine tests: lockstep, sigrok, mutation (make -C test/engine)
 docs/       ISA.md (instruction set), PLAN.md (schedule), info.md (datasheet page)
 ```
 
-## Status (week 1)
+## Status (week 2)
 
-- ISA v0.3 with normative semantics (docs/SEMANTICS.md)
-- Assembler (`tools/rosetta/asm.py`) and cycle-accurate golden model (`tools/rosetta/model.py`)
-- One engine in RTL (`src/rosetta_engine.v`), not yet wired into the chip top level
-- Engine tests (`make -C test/engine`):
-  - UART TX decoded by sigrok at 4 divisors including 12 Mbaud; every bit edge exactly on the grid
-  - edge waits with exact 3-tick latency
-  - 200 random programs × 1,000 cycles, RTL and model compared on every register every clock
-  - mutation testing: 10/10 planted bugs caught
-- Bugs found so far by the method: an RTL counter overflow (32+32 wrapped to 0) and a model FIFO-ordering error
+- Chip top level: host SPI port, register map (docs/REGISTERS.md), 3 engines,
+  banked instruction memory with ownership faults, pin mux, open-drain I/O
+- Firmware, each verified on the full chip by an emulated device **and** sigrok:
+  - UART TX (all engines at once, different rates)
+  - UART RX (±2% baud error, framing errors dropped)
+  - SPI master mode 0 (both directions)
+  - I2C master (ACK/NACK, repeated START, clock stretching)
+- Engine verification: lockstep with the golden model (200 random programs ×
+  1,000 cycles), directed edge-timing test, 11/11 planted bugs caught
+- Area: the first layout run with 4 engines did not fit (1.105 mm² of cells);
+  now 3 engines with shared datapath units. Layout result pending.
 
-See docs/PLAN.md for what's next.
+Bugs found by the verification so far (all fixed):
+
+| Found by | Bug |
+|---|---|
+| random lockstep | RTL counter overflow: 32 + 32 wrapped to 0 |
+| random lockstep | model applied a FIFO push after a same-cycle pop |
+| mutation testing | test hole: edge polarity was never checked |
+| emulated I2C slave | firmware enabled the drivers before setting SDA high, a false START |
+| layout flow | 4 engines did not fit the 8x4 area |
 
 ## Use of AI tools
 
