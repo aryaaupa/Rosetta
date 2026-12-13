@@ -11,3 +11,7 @@ test/sim_build
 test/__pycache__/
 test/results.xml
 test/gate_level_netlist.v
+test/engine/sim_build*
+test/engine/results.xml
+test/engine/__pycache__/
+tools/rosetta/__pycache__/

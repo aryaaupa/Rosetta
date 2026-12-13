@@ -1,0 +1,21 @@
+name: engine-tests
+on: [push, workflow_dispatch]
+jobs:
+  engine:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install iverilog and sigrok
+        run: sudo apt-get update && sudo apt-get install -y iverilog sigrok-cli
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+      - name: Engine tests (lockstep vs golden model, sigrok oracle)
+        run: |
+          cd test/engine
+          make
+          python -m cocotb_tools.check_results results.xml
+      - name: Mutation tests
+        run: cd test/engine && python mutation_test.py

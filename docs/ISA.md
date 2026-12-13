@@ -1,6 +1,7 @@
-# Rosetta ISA — Draft v0.2
+# Rosetta ISA — Draft v0.3
 
-Status: **draft, open for review.** Field widths and encodings will change while
+Status: **draft, open for review.** Exact execution semantics are normative in
+[SEMANTICS.md](SEMANTICS.md) (v0.3), which wins where the two differ. Field widths and encodings will change while
 the RTL is built; every change is recorded in the changelog at the bottom.
 
 ## 1. Design principles
@@ -128,17 +129,17 @@ outputs.
 
 ### 4.2 `wait pol, src, idx [timeout]`
 
-`src`: 0 = raw pin `idx`, 1 = mapped input `IN_BASE+idx`, 2 = shared flag,
-3 = LUT cell output, 4 = rising edge on mapped input, 5 = falling edge,
-6 = `NOW` low byte equals `idx` (rarely needed; prefer `tick`), 7 = reserved.
+`src`: 0 = absolute pin `idx`, 1 = mapped input `IN_BASE+idx`, 2 = shared flag,
+3 = LUT cell output, 4 = edge on mapped input (pol 1 rising, 0 falling),
+5 = any edge, 6 = `NOW[5:0] == idx`, 7 = TX FIFO not empty.
 
 With `T = 1` the wait also ends when `Y` (decremented each tick) reaches 0;
 `TIMEOUT` records which happened. This gives I2C clock stretching, CAN
 arbitration windows and USB turnaround limits without a second counter loop.
 
 Inputs pass through a 2-flop synchronizer. Edge detection compares the last two
-synchronized samples, so an edge is detected 2–3 clocks after the pad changes;
-this latency is fixed and documented for the timing checker.
+synchronized samples. With `DIV = 0`, the instruction after an edge `wait` runs
+exactly 3 ticks after the pad changes (tested in `test/engine/test_edges.py`).
 
 ### 4.3 `in`, `out`
 
@@ -164,30 +165,35 @@ With `W = 1` the engine then stalls until `NOW == DL`. If the deadline has
 already passed it does not stall and sets `LATE`. `imm = 0` with mode 1 and
 `W = 1` is a cheap "resync now" barrier.
 
-Example: UART TX at an arbitrary rate (`X` = ticks per bit, set by the host):
+The instruction after a waiting `tick` executes on the tick where `NOW == DL`,
+so every pin change can be placed exactly on a deadline. Example: the UART
+transmitter in `firmware/uart_tx.ros` (tested against sigrok's UART decoder at
+divisors from 4 to 48 ticks per bit):
 
 ```
         pull  block
-        set   pins, 0          ; start bit begins
-        tick  now+x            ; DL = end of start bit (mode 3, no wait)
+        tick  now+1            ; DL = next tick
+        set   pins, 0          ; start bit, runs at NOW == DL
+        tick  dl+x
         set   y, 7
-bit:    tick  wait             ; = tick dl+0, wait: stall to the exact boundary
-        out   pins, 1          ; data bit begins
-        tick  dl+x             ; schedule the next boundary, no wait
+bit:    tick  wait             ; next instruction runs exactly at DL
+        out   pins, 1
+        tick  dl+x
         jmp   y--, bit         ; loop overhead is free: it runs before DL
         tick  wait
-        set   pins, 1          ; stop bit begins
-        tick  dl+x, wait       ; stop bit ends
+        set   pins, 1          ; stop bit
+        tick  dl+x, wait
 ```
 
-The cycles between `tick wait` and the next deadline are slack, not timing. The
-assembler's timing checker proves the loop body (3 instructions) fits inside
-`X` ticks and rejects host-supplied `X` values below that bound at load time.
+The loop body between deadlines is 4 ticks, so any `X >= 4` gives exact bit
+times (12 Mbaud at 48 MHz). A future version of the assembler will prove such
+bounds automatically.
 
 ### 4.5 `alu op, dst, imm`
 
-`op`: add imm (signed 7-bit), sub imm, and imm, or imm, xor imm, shl 1,
-shr 1, compare-and-set-flag. `dst` = `X` or `Y`.
+`op`: add signed 7-bit immediate (the assembler turns `sub x, 5` into add −5),
+and, or, xor with 7-bit immediate, shift left / right by 0–15, add the other
+register, subtract the other register. `dst` = `X` or `Y`.
 
 ### 4.6 `bit unit, ctl`
 
@@ -298,3 +304,4 @@ halt, single-step, `PC/X/Y/ISR/OSR/NOW/DL` readback and instruction injection
 
 - v0.1 (2026-12-13): first draft.
 - v0.2 (2026-12-13): open questions resolved (§8).
+- v0.3 (2026-12-13): exact semantics in SEMANTICS.md; wait source 7 = TX not empty; alu ops finalised; tested UART example.

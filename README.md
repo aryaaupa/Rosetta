@@ -39,13 +39,26 @@ die is named after a protocol.
 
 ```
 src/        RTL (Verilog)
-test/       cocotb tests (make -C test)
+firmware/   protocol programs (.ros)
+tools/      assembler and golden model (Python)
+test/       chip-level cocotb test (make -C test)
+test/engine engine tests: lockstep, sigrok, mutation (make -C test/engine)
 docs/       ISA.md (instruction set), PLAN.md (schedule), info.md (datasheet page)
 ```
 
-## Status
+## Status (week 1)
 
-Placeholder top level with safe pin states; ISA draft v0.1. See docs/PLAN.md.
+- ISA v0.3 with normative semantics (docs/SEMANTICS.md)
+- Assembler (`tools/rosetta/asm.py`) and cycle-accurate golden model (`tools/rosetta/model.py`)
+- One engine in RTL (`src/rosetta_engine.v`), not yet wired into the chip top level
+- Engine tests (`make -C test/engine`):
+  - UART TX decoded by sigrok at 4 divisors including 12 Mbaud; every bit edge exactly on the grid
+  - edge waits with exact 3-tick latency
+  - 200 random programs × 1,000 cycles, RTL and model compared on every register every clock
+  - mutation testing: 10/10 planted bugs caught
+- Bugs found so far by the method: an RTL counter overflow (32+32 wrapped to 0) and a model FIFO-ordering error
+
+See docs/PLAN.md for what's next.
 
 ## Use of AI tools
 

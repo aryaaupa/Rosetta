@@ -1,0 +1,24 @@
+; UART transmitter, 8 data bits, no parity, 1 stop bit, LSB first.
+; Pins: SET window and OUT window = the TX pin (1 pin each).
+; TX FIFO: first word = ticks per bit (>= 4), then one byte per word.
+; Every bit edge lands exactly on a deadline, so the bit time is exact
+; for any divisor and the loop overhead costs nothing.
+.program uart_tx
+        set   pins, 1          ; idle high
+        set   pindirs, 1
+        pull  block
+        out   x, 16            ; X = ticks per bit
+.wrap_target
+        pull  block
+        tick  now+1            ; DL = next tick
+        set   pins, 0          ; start bit, runs at NOW == DL
+        tick  dl+x
+        set   y, 7
+bit:    tick  wait             ; next instruction runs exactly at DL
+        out   pins, 1
+        tick  dl+x
+        jmp   y--, bit
+        tick  wait
+        set   pins, 1          ; stop bit
+        tick  dl+x, wait
+.wrap
