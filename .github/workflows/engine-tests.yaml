@@ -12,10 +12,11 @@ jobs:
           python-version: '3.11'
       - name: Install Python packages
         run: pip install -r test/requirements.txt
+      - name: Assembler and mutation-runner regression tests
+        run: PYTHONPATH=tools python -m pytest test/unit -q
       - name: Engine tests (lockstep vs golden model, sigrok oracle)
         run: |
-          cd test/engine
-          make
-          python -m cocotb_tools.check_results results.xml
+          make -C test/engine
+          python -m cocotb_tools.check_results test/engine/results.xml
       - name: Mutation tests
-        run: cd test/engine && python mutation_test.py
+        run: python test/engine/mutation_test.py

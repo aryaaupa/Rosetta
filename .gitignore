@@ -15,3 +15,4 @@ test/engine/sim_build*
 test/engine/results.xml
 test/engine/__pycache__/
 tools/rosetta/__pycache__/
+test/unit/__pycache__/

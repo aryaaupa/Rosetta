@@ -3,37 +3,34 @@
 Entry for the [Jane Street protocol emulator ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/),
 built on Tiny Tapeout for IHP 130 nm SG13CMOS5L, 8x4 tiles, 48 MHz target.
 
-Rosetta speaks hardware protocols from firmware. Three cycle-exact I/O engines
-run small programs; each engine has a **programmable bit pipe** (a generic
-CRC/LFSR unit, a run-length detector and four LUT4 cells) so line codes,
-bit stuffing and frame checks are configuration, not silicon. No block on the
-die is named after a protocol.
+Rosetta speaks hardware protocols from firmware. The current build has three
+cycle-exact I/O engines with three 32-word instruction banks. A planned
+**programmable bit pipe** (CRC/LFSR, run-length detector and LUT4 cells) will
+make line coding and frame checks configurable; it is not implemented yet.
+No block on the die is named after a protocol.
 
 ## What is different
 
 | | RP2040 PIO | Rosetta |
 |---|---|---|
 | Timing | Pad every path to equal length; fractional divider | Absolute deadlines (`tick`) on a free-running time base; drift-free fractional rates in firmware |
-| Line coding, CRC, stuffing | Firmware only (slow) or not at all | Programmable bit pipe: polynomial unit, run-length unit, LUT4 cells |
+| Line coding, CRC, stuffing | Firmware only (slow) or not at all | Programmable bit pipe planned; not present in current RTL |
 | Late events | Silent | `LATE` flag: a missed deadline is detectable in silicon |
 | Waits | No timeout | `wait ... timeout` on any condition |
 | Undefined encodings | Some | None: reserved opcodes halt and flag |
 | Host | On-chip bus | SPI slave usable by any MCU, with single-step debug |
 
-## Verification approach (planned)
+## Verification
 
-1. **Independent oracle.** Every protocol test dumps pin waveforms and decodes
-   them with [sigrok](https://sigrok.org) protocol decoders, which neither the
-   RTL nor the firmware authors wrote.
+1. **Independent oracle.** UART TX, SPI and I2C waveforms are decoded with
+   [sigrok](https://sigrok.org), alongside emulated-device checks. UART RX is
+   tested with baud skew and an invalid stop bit.
 2. **Golden model.** A Python instruction-level model runs in lockstep with the
    RTL under constrained-random programs.
-3. **Formal.** SymbiYosys proofs that each instruction matches docs/ISA.md and
-   that FIFO and deadline invariants hold.
-4. **Firmware timing checker.** The assembler proves each program meets its
-   deadlines before it is loaded.
-5. **Flexibility proof.** The RTL is frozen at tag `rtl-freeze`; every protocol
-   added after that tag is firmware and configuration only, as the git history
-   shows.
+3. **Formal (planned).** SymbiYosys proofs of instruction and FIFO/deadline invariants.
+4. **Firmware timing checker (planned).** The current assembler validates syntax,
+   encoding and program layout; it does not prove deadlines.
+5. **Flexibility proof (planned).** Freeze RTL before adding further firmware-only protocols.
 
 ## Layout
 
@@ -50,17 +47,21 @@ docs/       ISA.md (instruction set), PLAN.md (schedule), info.md (datasheet pag
 
 - Chip top level: host SPI port, register map (docs/REGISTERS.md), 3 engines,
   banked instruction memory with ownership faults, pin mux, open-drain I/O
-- Firmware, each verified on the full chip by an emulated device **and** sigrok:
-  - UART TX (all engines at once, different rates)
-  - UART RX (±2% baud error, framing errors dropped)
-  - SPI master mode 0 (both directions)
-  - I2C master (ACK/NACK, repeated START, clock stretching)
+- Firmware verified on the full chip:
+  - UART TX on all engines at once, decoded by sigrok at different rates
+  - UART RX with driven frames (±2% baud error, framing errors dropped)
+  - SPI master mode 0, checked by an emulated slave and sigrok in both directions
+  - I2C start/stop, ACK/NACK and clock stretching, checked by an emulated slave and sigrok
 - Engine verification: lockstep with the golden model (200 random programs ×
-  1,000 cycles), directed edge-timing test, 11/11 planted bugs caught
+  1,000 cycles), directed edge timing and cycle-exact UART TX including 12 Mbaud
+- Mutation testing: 11/11 planted bugs caught after a passing unmodified baseline;
+  fresh XML and executed assertions are required, and tool failures abort scoring
+- Pure-Python assembler and mutation-runner regressions:
+  `PYTHONPATH=tools python -m pytest test/unit -q`
 - Area: the first layout run with 4 engines did not fit (1.105 mm² of cells);
   now 3 engines with shared datapath units. Layout result pending.
 
-Bugs found by the verification so far (all fixed):
+Bugs and constraints found by verification:
 
 | Found by | Bug |
 |---|---|
@@ -68,13 +69,16 @@ Bugs found by the verification so far (all fixed):
 | random lockstep | model applied a FIFO push after a same-cycle pop |
 | mutation testing | test hole: edge polarity was never checked |
 | emulated I2C slave | firmware enabled the drivers before setting SDA high, a false START |
-| layout flow | 4 engines did not fit the 8x4 area |
+| layout flow | 4 engines did not fit the 8x4 area; reduced to 3, new layout pending |
+| assembler regression | invalid origins, misplaced layout directives and ignored operands produced invalid programs |
+| mutation-runner regression | missing simulator was falsely reported as 11/11 mutants caught |
+| root-directory invocation | make -C resolved sources relative to the caller instead of the test directory |
 
 ## Use of AI tools
 
-This project uses Claude (Anthropic) as a research and engineering assistant,
-directed and reviewed by the author. Each use is logged in docs/AI_USE.md, as
-the competition rules require.
+This project uses Claude (Anthropic) and OpenAI Codex as research and engineering
+assistants. Contributions and pending author review are logged in docs/AI_USE.md,
+as the competition rules require.
 
 ## License
 

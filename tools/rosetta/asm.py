@@ -68,6 +68,8 @@ class Assembler:
     # ---- main ----------------------------------------------------------
     def assemble(self):
         self.prog = Program(origin=self.origin)
+        if not isinstance(self.origin, int) or not 0 <= self.origin < 128:
+            raise AsmError("origin must be 0..127")
         lines = self.text.splitlines()
         # pass 1: directives that affect layout, and labels
         pending = []
@@ -89,30 +91,41 @@ class Assembler:
             if line.startswith("."):
                 parts = line.split()
                 d = parts[0]
+                arity = {".program": 1, ".origin": 1, ".side_set": 1,
+                         ".define": 2, ".wrap_target": 0, ".wrap": 0}
+                if d not in arity:
+                    raise AsmError(f"line {lineno}: unknown directive {d}")
+                if len(parts) != arity[d] + 1:
+                    raise AsmError(f"line {lineno}: {d} expects {arity[d]} operand(s)")
                 if d == ".program":
                     self.prog.name = parts[1]
                 elif d == ".origin":
-                    if addr:
-                        raise AsmError(f"line {lineno}: .origin must come first")
-                    self.prog.origin = int(parts[1], 0)
+                    if addr or self.prog.labels:
+                        raise AsmError(f"line {lineno}: .origin must precede labels and instructions")
+                    origin = self.num(parts[1], lineno)
+                    if not 0 <= origin < 128:
+                        raise AsmError(f"line {lineno}: origin must be 0..127")
+                    self.prog.origin = origin
                 elif d == ".side_set":
-                    n = int(parts[1], 0)
+                    if addr:
+                        raise AsmError(f"line {lineno}: .side_set must precede instructions")
+                    n = self.num(parts[1], lineno)
                     if not 0 <= n <= 3:
                         raise AsmError(f"line {lineno}: .side_set must be 0..3")
                     self.prog.side_bits = n
                 elif d == ".define":
-                    self.defines[parts[1]] = int(parts[2], 0)
+                    self.defines[parts[1]] = self.num(parts[2], lineno)
                 elif d == ".wrap_target":
                     self.prog.wrap_bottom = self.prog.origin + addr
                 elif d == ".wrap":
                     if addr == 0:
                         raise AsmError(f"line {lineno}: .wrap before any instruction")
                     self.prog.wrap_top = self.prog.origin + addr - 1
-                else:
-                    raise AsmError(f"line {lineno}: unknown directive {d}")
                 continue
             pending.append((lineno, line, addr))
             addr += 1
+        if not pending:
+            raise AsmError("program must contain at least one instruction")
         if self.prog.origin + addr > 128:
             raise AsmError("program does not fit in 128 words")
         # pass 2: encode
@@ -124,6 +137,9 @@ class Assembler:
             self.prog.wrap_bottom = self.prog.origin
         if self.prog.wrap_top is None:
             self.prog.wrap_top = self.prog.origin + len(self.prog.words) - 1
+        if not (self.prog.origin <= self.prog.wrap_bottom <= self.prog.wrap_top
+                < self.prog.origin + len(self.prog.words)):
+            raise AsmError("wrap range must be ordered and inside the assembled program")
         return self.prog
 
     def encode(self, line, lineno):
@@ -155,7 +171,8 @@ class Assembler:
         return isa.word(op, ds, args)
 
     def encode_op(self, line, lineno):
-        mnem, _, rest = line.partition(" ")
+        parts = line.split(maxsplit=1)
+        mnem, rest = parts[0], parts[1] if len(parts) > 1 else ""
         mnem = mnem.lower()
         rest = rest.strip()
         toks = [t for t in re.split(r"[,\s]+", rest) if t]
@@ -167,6 +184,8 @@ class Assembler:
             return table[key]
 
         if mnem == "nop":
+            if toks:
+                raise err("nop takes no operands")
             return isa.OP["mov"], (2 << 8) | (0 << 6) | (2 << 3)
         if mnem == "jmp":
             if len(toks) == 1:
@@ -189,8 +208,8 @@ class Assembler:
                 toks = toks[1:]
             else:
                 pol = 1
-            if not toks:
-                raise err("missing wait source")
+            if not 1 <= len(toks) <= 2:
+                raise err("expected 'wait [pol,] source [index] [timeout]'")
             src = lookup(isa.WAIT_SRC, toks[0], "wait source")
             idx = self.num(toks[1], lineno) if len(toks) > 1 else 0
             if not 0 <= idx < 64:
@@ -316,16 +335,26 @@ def assemble(text, defines=None, origin=0):
 
 def main(argv=None):
     import argparse
+    def define_arg(text):
+        name, separator, value = text.partition("=")
+        if not separator or not re.fullmatch(r"[A-Za-z_]\w*", name):
+            raise argparse.ArgumentTypeError("define must be NAME=VALUE")
+        try:
+            return name, int(value, 0)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"invalid integer in define '{text}'") from None
+
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("src")
     ap.add_argument("-o", "--hex")
     ap.add_argument("--json")
-    ap.add_argument("-D", action="append", default=[], help="NAME=VALUE")
+    ap.add_argument("-D", action="append", default=[], type=define_arg, help="NAME=VALUE")
     a = ap.parse_args(argv)
-    defs = dict(d.split("=", 1) for d in a.D)
+    defs = dict(a.D)
     try:
-        p = assemble(open(a.src).read(), {k: int(v, 0) for k, v in defs.items()})
-    except AsmError as e:
+        with open(a.src) as source:
+            p = assemble(source.read(), defs)
+    except (AsmError, OSError) as e:
         print(f"{a.src}: {e}", file=sys.stderr)
         return 1
     if a.hex:

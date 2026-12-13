@@ -1,47 +1,58 @@
-# Sample testbench for a Tiny Tapeout project
+# Rosetta verification
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
-
-## Setting up
-
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_example` with your module name.
-
-## How to run
-
-To run the RTL simulation:
+Install Icarus Verilog and `sigrok-cli`, create a Python virtual environment,
+and install the pinned requirements:
 
 ```sh
-make -B
+python -m pip install -r test/requirements.txt
 ```
 
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
-
-Then run:
+Run the following from the repository root:
 
 ```sh
-make -B GATES=yes
+# Assembler/layout/CLI validation and mutation-runner failure handling
+PYTHONPATH=tools python -m pytest test/unit -q
+
+# Full chip: host SPI/registers, three concurrent UART transmitters,
+# UART RX, SPI mode 0 and I2C stretching/NACK
+make -C test
+python -m cocotb_tools.check_results test/results.xml
+
+# Engine: cycle-exact UART TX, input edges and random model/RTL lockstep
+make -C test/engine
+python -m cocotb_tools.check_results test/engine/results.xml
+
+# Eleven RTL mutations, scored only after an unmodified baseline passes
+python test/engine/mutation_test.py
 ```
 
-If you wish to save the waveform in VCD format instead of FST format, edit tb.v to use `$dumpfile("tb.vcd");` and then run:
+Both Makefiles also work when invoked inside their own directories. Paths use
+make's `CURDIR`, so `make -C` resolves the same sources and Python helpers.
+The engine Makefile accepts `SRC_DIR` for mutation or alternative-source runs.
+
+## Mutation scoring
+
+Each module gets a fresh simulation directory and XML result. A mutant counts
+as detected only when an executed test records an `AssertionError`, with the
+same test identities as its passing baseline. Missing simulators, failed
+compilation/imports/decoders, missing or malformed XML, skipped tests and
+unexpected test sets abort the run with exit code 2. Exit code 1 means at least
+one mutant survived; 0 means all eleven were caught. A failed tool command is
+never evidence of a detected hardware bug.
+
+## Waveforms and gate-level checks
+
+The chip testbench writes `test/tb.fst`; the engine wrapper writes its own
+waveforms under `test/engine`. Protocol tests also generate VCD files for
+sigrok decoding. Generated simulation files are not source artifacts.
+
+Gate-level tests require the hardened netlist at `test/gate_level_netlist.v`
+and the appropriate `PDK_ROOT`/`PDK` cell models:
 
 ```sh
-make -B FST=
+make -C test GATES=yes
+python -m cocotb_tools.check_results test/results.xml
 ```
 
-This will generate `tb.vcd` instead of `tb.fst`.
-
-## How to view the waveform file
-
-Using GTKWave
-
-```sh
-gtkwave tb.fst tb.gtkw
-```
-
-Using Surfer
-
-```sh
-surfer tb.fst
-```
+The GDS workflow supplies these separately. Passing RTL tests does not establish
+layout completion or timing closure at the 48 MHz target.

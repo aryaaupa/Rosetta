@@ -6,6 +6,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+from collections import namedtuple
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "../../src")
@@ -38,27 +41,87 @@ MUTANTS = [
      "n_dcnt  = delay;", "n_dcnt  = 5'd0;"),
 ]
 
-env = dict(os.environ, RANDOM_SEEDS="40", RANDOM_CYCLES="600")
-survivors = 0
-for name, fname, old, new in MUTANTS:
-    tmp = tempfile.mkdtemp()
-    for f in os.listdir(SRC):
-        shutil.copy(os.path.join(SRC, f), tmp)
-    path = os.path.join(tmp, fname)
-    text = open(path).read()
-    assert text.count(old) == 1, f"mutant '{name}': pattern not found exactly once"
-    open(path, "w").write(text.replace(old, new))
-    caught = []
-    for mod in ("test_uart_tx", "test_edges", "test_random"):
-        r = subprocess.run(["make", "-s", "-B", f"SRC_DIR={tmp}", f"COCOTB_TEST_MODULES={mod}",
-                            f"SIM_BUILD=sim_build_mut"], cwd=HERE, env=env,
-                           capture_output=True, text=True)
-        if "FAIL=0" not in r.stdout:
-            caught.append(mod)
-    shutil.rmtree(tmp)
-    status = "caught by " + ", ".join(caught) if caught else "SURVIVED"
-    survivors += not caught
-    print(f"{name:34s} {status}", flush=True)
-shutil.rmtree(os.path.join(HERE, "sim_build_mut"), ignore_errors=True)
-print(f"{len(MUTANTS) - survivors}/{len(MUTANTS)} mutants caught")
-sys.exit(1 if survivors else 0)
+MODULES = ("test_uart_tx", "test_edges", "test_random")
+Outcome = namedtuple("Outcome", "tests failures")
+
+
+def read_results(path, returncode, module):
+    """Only executed assertion failures count as evidence that a mutant died."""
+    cases = ET.parse(path).findall(".//testcase")
+    if not cases:
+        raise RuntimeError("simulation produced no test cases")
+    tests, failures = set(), set()
+    for case in cases:
+        name = case.get("name")
+        if case.get("classname") != module or not name or name in tests:
+            raise RuntimeError("simulation produced missing or unexpected test identities")
+        tests.add(name)
+        if case.find("skipped") is not None or case.find("error") is not None:
+            raise RuntimeError(f"{name}: test skipped or failed to execute")
+        failure = case.find("failure")
+        if failure is not None:
+            if failure.get("type") != "AssertionError":
+                raise RuntimeError(f"{name}: non-assertion failure: {failure.get('type')}")
+            failures.add(name)
+    if returncode and not failures:
+        raise RuntimeError(f"make exited {returncode} without a recorded test assertion")
+    return Outcome(frozenset(tests), frozenset(failures))
+
+
+def run_module(src, module, work, env):
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    results = work / "results.xml"
+    results.unlink(missing_ok=True)  # Never reuse a previous simulation's report.
+    run = subprocess.run(
+        ["make", "-s", "-B", f"SRC_DIR={src}", f"COCOTB_TEST_MODULES={module}",
+         f"SIM_BUILD={work / 'build'}", f"COCOTB_RESULTS_FILE={results}"],
+        cwd=HERE, env=env, capture_output=True, text=True,
+    )
+    try:
+        return read_results(results, run.returncode, module)
+    except (OSError, ET.ParseError, RuntimeError) as exc:
+        detail = (run.stdout + run.stderr)[-4000:]
+        raise RuntimeError(f"{module}: verification infrastructure failed: {exc}\n{detail}") from exc
+
+
+def main():
+    env = dict(os.environ, RANDOM_SEEDS="40", RANDOM_CYCLES="600")
+    survivors = 0
+    with tempfile.TemporaryDirectory(prefix="rosetta-mutations-") as directory:
+        root = Path(directory)
+        baseline = {}
+        for module in MODULES:
+            result = run_module(SRC, module, root / "baseline" / module, env)
+            if result.failures:
+                raise RuntimeError(f"unmodified RTL failed {module}; mutation scores are invalid")
+            baseline[module] = result.tests
+        print("Unmodified RTL baseline passed all mutation test modules", flush=True)
+        for number, (name, fname, old, new) in enumerate(MUTANTS):
+            src = root / str(number) / "src"
+            shutil.copytree(SRC, src)
+            path = src / fname
+            text = path.read_text()
+            if text.count(old) != 1:
+                raise RuntimeError(f"mutant '{name}': pattern not found exactly once")
+            path.write_text(text.replace(old, new))
+            caught = []
+            for module in MODULES:
+                result = run_module(src, module, root / str(number) / module, env)
+                if result.tests != baseline[module]:
+                    raise RuntimeError(f"{name}: {module} did not run the baseline test set")
+                if result.failures:
+                    caught.append(module)
+            status = "caught by " + ", ".join(caught) if caught else "SURVIVED"
+            survivors += not caught
+            print(f"{name:34s} {status}", flush=True)
+    print(f"{len(MUTANTS) - survivors}/{len(MUTANTS)} mutants caught")
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError) as exc:
+        print(f"mutation testing aborted: {exc}", file=sys.stderr)
+        sys.exit(2)
