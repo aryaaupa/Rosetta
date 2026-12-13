@@ -11,7 +11,7 @@
 `default_nettype none
 
 module tt_um_aryaaupa_rosetta #(
-    parameter NUM_ENGINES = 4
+    parameter NUM_ENGINES = 3      // one 32-word instruction bank per engine
 ) (
     input  wire [7:0] ui_in,    // [0] HCS_n, [1] HSCK, [2] HMOSI, [7:3] P8..P12
     output wire [7:0] uo_out,   // [0] HMISO, [1] HIRQ, [7:2] P13..P18
@@ -77,10 +77,12 @@ module tt_um_aryaaupa_rosetta #(
   end
 
   // ---------------------------------------------------------------- instruction memory
-  // Four banks of 32 x 20 bits, one read port each, addressed by the owner.
-  reg [19:0] imem [0:127];
+  // NUM_ENGINES banks of 32 x 20 bits, one read port each, addressed by the owner.
+  // Words in banks that do not exist read as 0xF0000 (reserved: halt + ERR).
+  localparam WORDS = 32 * N;
+  reg [19:0] imem [0:WORDS-1];
   always @(posedge clk) begin
-    if (wr_imem) begin
+    if (wr_imem && bus_waddr[8:2] < WORDS) begin
       case (bus_waddr[1:0])
         2'd0: imem[bus_waddr[8:2]][7:0]   <= bus_wdata;
         2'd1: imem[bus_waddr[8:2]][15:8]  <= bus_wdata;
@@ -97,9 +99,13 @@ module tt_um_aryaaupa_rosetta #(
   genvar b;
   generate
     for (b = 0; b < 4; b = b + 1) begin : g_bank
-      wire [1:0] owner = g_bank_owner[2*b+1:2*b];
-      wire [4:0] baddr = (owner < N) ? e_pc[owner][4:0] : 5'd0;
-      assign bank_q[b] = imem[{b[1:0], baddr}];
+      if (b < N) begin : g_on
+        wire [1:0] owner = g_bank_owner[2*b+1:2*b];
+        wire [4:0] baddr = (owner < N) ? e_pc[owner][4:0] : 5'd0;
+        assign bank_q[b] = imem[{b[1:0], baddr}];
+      end else begin : g_off
+        assign bank_q[b] = 20'hF0000;
+      end
     end
   endgenerate
 

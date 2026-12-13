@@ -138,13 +138,116 @@ module rosetta_engine (
   wire [2:0]  side_val = ds >> (3'd5 - {1'b0, cfg_side_bits});
 
   wire [31:0] pin_in   = rotr(pins_in, cfg_in_base);
-  wire [31:0] prev_in  = rotr(prev, cfg_in_base);
   wire [5:0]  pull_thr = (cfg_pull_thresh == 5'd0) ? 6'd32 : {1'b0, cfg_pull_thresh};
   wire [5:0]  push_thr = (cfg_push_thresh == 5'd0) ? 6'd32 : {1'b0, cfg_push_thresh};
   wire [5:0]  n        = (a[7:3] == 5'd0) ? 6'd32 : {1'b0, a[7:3]};
 
   wire tick = cfg_enable && (divc == cfg_div);
   wire run  = tick && !cfg_restart;   // restart has priority over execution
+
+  // ------------------------------------------------------------------
+  // Shared datapath. Only one instruction executes per tick, and each
+  // needs at most one right shift, one left shift and one pin-window
+  // write, so these units are built once and the decode below only
+  // chooses their operands (cuts engine area roughly in half).
+  wire is_in  = (op == 4'h2);
+  wire is_out = (op == 4'h3);
+  wire refill = cfg_autopull && (osrc >= pull_thr);
+  wire [31:0] osr_src_w = refill ? tx_data : osr;   // OUT shifts from the refilled OSR
+  wire [31:0] m_n = nmask(n);
+
+
+
+  // one 32-bit source mux shared by in and mov (mov encoding; in is remapped)
+  reg [2:0]  src_sel;
+  always @* begin
+    if (is_in) case (a[10:8])
+      3'd0: src_sel = 3'd0;   // pins
+      3'd1: src_sel = 3'd1;   // x
+      3'd2: src_sel = 3'd2;   // y
+      3'd4: src_sel = 3'd6;   // isr
+      3'd5: src_sel = 3'd7;   // osr
+      default: src_sel = 3'd3; // null, lut, crc (v0.4) read 0
+    endcase else src_sel = a[5:3];
+  end
+  reg [31:0] mov_s;
+  always @* begin
+    case (src_sel)
+      3'd0: mov_s = pin_in;
+      3'd1: mov_s = {16'd0, x};
+      3'd2: mov_s = {16'd0, y};
+      3'd3: mov_s = 32'd0;
+      3'd4: mov_s = {16'd0, now};
+      3'd5: mov_s = {24'd0, status};
+      3'd6: mov_s = isr;
+      default: mov_s = osr;
+    endcase
+  end
+  wire [31:0] in_v = mov_s & m_n;
+  reg [31:0] mov_v;
+  always @* begin
+    case (a[7:6])
+      2'd1: mov_v = ~mov_s;
+      2'd2: mov_v = rev32(mov_s);
+      2'd3: mov_v = mov_s + 32'd1;
+      default: mov_v = mov_s;
+    endcase
+  end
+
+  // right shifter: IN-right (isr, n); OUT-right (osr, n); OUT-left (osr, 32-n)
+  wire [5:0]  rs_amt = (is_out && !cfg_out_right) ? (6'd32 - n) : n;
+  wire [31:0] rs_in  = is_in ? isr : osr_src_w;
+  wire [31:0] rs_out = (rs_amt[5]) ? 32'd0 : (rs_in >> rs_amt[4:0]);
+  // left shifter: IN-right (in_v, 32-n); IN-left (isr, n); OUT-left (osr, n)
+  wire [5:0]  ls_amt = (is_in && cfg_in_right) ? (6'd32 - n) : n;
+  wire [31:0] ls_in  = is_in ? (cfg_in_right ? in_v : isr) : osr_src_w;
+  wire [31:0] ls_out = (ls_amt[5]) ? 32'd0 : (ls_in << ls_amt[4:0]);
+
+  wire [31:0] in_isr  = cfg_in_right ? (rs_out | ls_out) : (ls_out | in_v);
+  wire [31:0] out_v   = cfg_out_right ? (osr_src_w & m_n) : rs_out;
+  wire [31:0] out_osr = cfg_out_right ? rs_out : ls_out;
+
+  // pin-window writer: out pins/pindirs, mov pins, set pins/pindirs
+  wire use_set = (op == 4'h6);
+  wire [4:0]  w_base  = use_set ? cfg_set_base : cfg_out_base;
+  wire [5:0]  w_count = use_set ? {2'b00, cfg_set_count} : cfg_out_count;
+  wire [31:0] w_val   = use_set ? {24'd0, a[7:0]} : (is_out ? out_v : mov_v);
+  wire [31:0] w_mask  = (w_count == 6'd0) ? 32'd0 : rotl(nmask(w_count), w_base);
+  wire [31:0] w_bits  = rotl(w_val, w_base);        // bits outside w_mask are discarded
+  wire [31:0] w_odr   = ((pins_out & ~w_mask) | (w_bits & w_mask)) & PIN_MASK;
+  wire [31:0] w_oer   = ((pins_oe  & ~w_mask) | (w_bits & w_mask)) & PIN_MASK;
+
+  // shared 16-bit adder: tick (DL/NOW + imm/X) and alu (add imm, add/sub other)
+  wire        is_tick = (op == 4'h8);
+  wire [15:0] alu_r   = a[7] ? y : x;
+  wire [15:0] alu_o   = a[7] ? x : y;
+  wire        alu_sub = (a[10:8] == 3'd7);
+  wire [15:0] add_a   = is_tick ? ((a[8] == 1'b0) ? dl : now) : alu_r;
+  wire [15:0] add_b   = is_tick ? (a[9] ? x : {8'd0, a[7:0]}) :
+                        (a[10:8] == 3'd0) ? {{9{a[6]}}, a[6:0]} :
+                        alu_sub ? ~alu_o : alu_o;
+  wire [15:0] add_out = add_a + add_b + {15'd0, (!is_tick && alu_sub)};
+  // one right shifter for alu shr; shl = reverse, shift right, reverse
+  function [15:0] rev16; input [15:0] v; integer i;
+    begin for (i = 0; i < 16; i = i + 1) rev16[i] = v[15 - i]; end
+  endfunction
+  wire [15:0] sh_in  = (a[10:8] == 3'd4) ? rev16(alu_r) : alu_r;
+  wire [15:0] sh_out = sh_in >> a[3:0];
+  wire [15:0] alu_sh = (a[10:8] == 3'd4) ? rev16(sh_out) : sh_out;
+
+  // side-set: at most 3 pins, so decode positions instead of rotating 32 bits
+  wire [4:0]  sp0 = cfg_side_base, sp1 = cfg_side_base + 5'd1, sp2 = cfg_side_base + 5'd2;
+  wire [31:0] sd0 = 32'd1 << sp0, sd1 = 32'd1 << sp1, sd2 = 32'd1 << sp2;
+  wire [31:0] side_mask = ((cfg_side_bits >= 2'd1) ? sd0 : 32'd0) |
+                          ((cfg_side_bits >= 2'd2) ? sd1 : 32'd0) |
+                          ((cfg_side_bits == 2'd3) ? sd2 : 32'd0);
+  wire [31:0] side_bits_v = (side_val[0] ? sd0 : 32'd0) | (side_val[1] ? sd1 : 32'd0) |
+                            (side_val[2] ? sd2 : 32'd0);
+
+  // wait/edge: single-bit selects instead of rotating the whole pin vector
+  wire [4:0] w_idx = cfg_in_base + a[4:0];
+  wire       w_pbit  = pins_in[w_idx];
+  wire       w_pprev = prev[w_idx];
 
   // ------------------------------------------------------------------
   // next-state logic
@@ -206,8 +309,8 @@ module rosetta_engine (
         end
         // ---------------- wait
         4'h1: begin
-          pbit  = pin_in[a[4:0]];
-          pprev = prev_in[a[4:0]];
+          pbit  = w_pbit;
+          pprev = w_pprev;
           case (a[9:7])
             3'd0: cnd = ((a[5] ? 1'b0 : pins_in[a[4:0]]) == a[10]);
             3'd1: cnd = (pbit == a[10]);
@@ -228,18 +331,7 @@ module rosetta_engine (
           if (cfg_autopush && ({1'b0, isrc} + {1'b0, n}) >= {1'b0, push_thr} && rx_full) begin
             complete = 1'b0;
           end else begin
-            case (a[10:8])
-              3'd0: v = pin_in;
-              3'd1: v = {16'd0, x};
-              3'd2: v = {16'd0, y};
-              3'd4: v = isr;
-              3'd5: v = osr;
-              default: v = 32'd0;   // null, lut, crc (v0.4)
-            endcase
-            v = v & nmask(n);
-            if (n == 6'd32)       sv = v;
-            else if (cfg_in_right) sv = (isr >> n) | (v << (6'd32 - n));
-            else                  sv = (isr << n) | v;
+            sv = in_isr;
             n_isr  = sv;
             isum   = {1'b0, isrc} + {1'b0, n};          // 7 bits: 32 + 32 must not wrap
             n_isrc = (isum > 7'd32) ? 6'd32 : isum[5:0];
@@ -254,23 +346,16 @@ module rosetta_engine (
             complete = 1'b0;
           end else begin
             n_osrc = osrc;
-            if (cfg_autopull && osrc >= pull_thr) begin
-              osr_src = tx_data; tx_pop = 1'b1; n_osrc = 6'd0;
-            end
-            if (cfg_out_right) begin
-              v     = osr_src & nmask(n);
-              n_osr = (n == 6'd32) ? 32'd0 : (osr_src >> n);
-            end else begin
-              v     = (n == 6'd32) ? osr_src : (osr_src >> (6'd32 - n));
-              n_osr = (n == 6'd32) ? 32'd0 : (osr_src << n);
-            end
+            if (refill) begin tx_pop = 1'b1; n_osrc = 6'd0; end
+            v     = out_v;
+            n_osr = out_osr;
             osum   = {1'b0, n_osrc} + {1'b0, n};        // 7 bits: 32 + 32 must not wrap
             n_osrc = (osum > 7'd32) ? 6'd32 : osum[5:0];
             case (a[10:8])
-              3'd0: n_odr = win_write(pins_out, cfg_out_base, cfg_out_count, v);
+              3'd0: n_odr = w_odr;
               3'd1: n_x = v[15:0];
               3'd2: n_y = v[15:0];
-              3'd4: n_oer = win_write(pins_oe, cfg_out_base, cfg_out_count, v);
+              3'd4: n_oer = w_oer;
               3'd5: begin jump = 1'b1; jtarget = v[6:0]; end
               3'd6: begin n_isr = v; n_isrc = n; end
               3'd7: begin set_exec = 1'b1; n_exec_word = v[19:0]; end
@@ -301,24 +386,9 @@ module rosetta_engine (
         end
         // ---------------- mov
         4'h5: begin
-          case (a[5:3])
-            3'd0: v = pin_in;
-            3'd1: v = {16'd0, x};
-            3'd2: v = {16'd0, y};
-            3'd3: v = 32'd0;
-            3'd4: v = {16'd0, now};
-            3'd5: v = {24'd0, status};
-            3'd6: v = isr;
-            default: v = osr;
-          endcase
-          case (a[7:6])
-            2'd1: v = ~v;
-            2'd2: v = rev32(v);
-            2'd3: v = v + 32'd1;
-            default: ;
-          endcase
+          v = mov_v;
           case (a[10:8])
-            3'd0: n_odr = win_write(pins_out, cfg_out_base, cfg_out_count, v);
+            3'd0: n_odr = w_odr;
             3'd1: n_x = v[15:0];
             3'd2: n_y = v[15:0];
             3'd3: n_dl = v[15:0];
@@ -331,10 +401,10 @@ module rosetta_engine (
         // ---------------- set
         4'h6: begin
           case (a[10:8])
-            3'd0: n_odr = win_write(pins_out, cfg_set_base, {2'b00, cfg_set_count}, {24'd0, a[7:0]});
+            3'd0: n_odr = w_odr;
             3'd1: n_x = {8'd0, a[7:0]};
             3'd2: n_y = {8'd0, a[7:0]};
-            3'd3: n_oer = win_write(pins_oe, cfg_set_base, {2'b00, cfg_set_count}, {24'd0, a[7:0]});
+            3'd3: n_oer = w_oer;
             3'd4: n_x = {a[7:0], x[7:0]};
             3'd5: n_y = {a[7:0], y[7:0]};
             3'd6: begin
@@ -364,9 +434,7 @@ module rosetta_engine (
         // ---------------- tick
         4'h8: begin
           if (!armed) begin
-            r = (a[9:8] == 2'd0 || a[9:8] == 2'd2) ? dl : now;
-            o = a[9] ? x : {8'd0, a[7:0]};
-            n_dl = r + o;
+            n_dl = add_out;
             if (a[10]) begin
               dd = {1'b0, n_dl} - {1'b0, now1};
               if (dd[15]) n_late = 1'b1;               // signed 16-bit difference < 0
@@ -378,17 +446,12 @@ module rosetta_engine (
         end
         // ---------------- alu
         4'h9: begin
-          r = a[7] ? y : x;
-          o = a[7] ? x : y;
           case (a[10:8])
-            3'd0: res = r + {{9{a[6]}}, a[6:0]};
-            3'd1: res = r & {9'd0, a[6:0]};
-            3'd2: res = r | {9'd0, a[6:0]};
-            3'd3: res = r ^ {9'd0, a[6:0]};
-            3'd4: res = r << a[3:0];
-            3'd5: res = r >> a[3:0];
-            3'd6: res = r + o;
-            default: res = r - o;
+            3'd1: res = alu_r & {9'd0, a[6:0]};
+            3'd2: res = alu_r | {9'd0, a[6:0]};
+            3'd3: res = alu_r ^ {9'd0, a[6:0]};
+            3'd4, 3'd5: res = alu_sh;
+            default: res = add_out;              // add imm, add other, sub other
           endcase
           if (a[7]) n_y = res; else n_x = res;
         end
@@ -400,7 +463,7 @@ module rosetta_engine (
 
       // side-set wins over the instruction's own pin write
       if (cfg_side_bits != 2'd0)
-        n_odr = win_write(n_odr, cfg_side_base, {4'd0, cfg_side_bits}, {29'd0, side_val});
+        n_odr = ((n_odr & ~side_mask) | (side_bits_v & side_mask)) & PIN_MASK;
 
       if (complete) begin
         n_armed = 1'b0;

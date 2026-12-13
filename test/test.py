@@ -12,6 +12,7 @@ from chip import Chip, GLOBAL, decode_uart
 from rosetta.model import Config
 
 FW = os.path.join(os.path.dirname(__file__), "../firmware")
+NUM_ENGINES = 3
 
 
 def fw(name):
@@ -37,15 +38,15 @@ async def test_id_and_version(dut):
 
 
 @cocotb.test()
-async def test_four_uarts_at_once(dut):
-    """Four engines run the same UART firmware at four different bit rates on
-    P13..P16 simultaneously. Every byte must decode, every engine independent."""
+async def test_all_engines_uart_at_once(dut):
+    """Every engine runs the same UART firmware at a different bit rate on its
+    own pin (P13, P14, ...) simultaneously. Every byte must decode."""
     chip = Chip(dut)
     await chip.reset()
-    rates = [20, 24, 31, 40]                       # clocks per bit
+    rates = [20, 31, 40][:NUM_ENGINES]             # clocks per bit
     rng = random.Random(7)
-    payloads = [[rng.randrange(256) for _ in range(3)] for _ in range(4)]
-    for e in range(4):
+    payloads = [[rng.randrange(256) for _ in range(3)] for _ in range(NUM_ENGINES)]
+    for e in range(NUM_ENGINES):
         prog = await chip.load(e, fw("uart_tx.ros"))
         pin = 13 + e
         await chip.configure(e, prog, Config(set_base=pin, set_count=1, out_base=pin,
@@ -53,10 +54,10 @@ async def test_four_uarts_at_once(dut):
         for word in [rates[e]] + payloads[e]:      # 4 words: fills the TX FIFO exactly
             await chip.push(e, word)
     chip.start_capture()
-    await chip.start(0xF)
+    await chip.start((1 << NUM_ENGINES) - 1)
     await ClockCycles(dut.clk, 40 * 11 * 3 + 400)
     chip.stop_capture()
-    for e in range(4):
+    for e in range(NUM_ENGINES):
         got, how = decode_uart(f"chip_uart{e}", chip.pin_trace(13 + e), rates[e])
         assert got == payloads[e], f"engine {e}: {how} decoded {got}, sent {payloads[e]}"
         dut._log.info(f"engine {e} @ {rates[e]} clk/bit: {how} decoded {got}")

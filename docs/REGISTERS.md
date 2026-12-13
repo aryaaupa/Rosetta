@@ -22,14 +22,14 @@ actually clocks.
 ## Address map
 
 All registers are 8 bits wide. Multi-byte values are little-endian.
-`e` = engine number 0–3.
+`e` = engine number 0–2 (`NUM_ENGINES` = 3).
 
 ### Instruction memory `0x0000–0x01FF`
 
 Word `w` (0–127) is at `4w` (bits 7:0), `4w+1` (15:8), `4w+2` (19:16 in
 bits 3:0). Byte `4w+3` is ignored. Write-only (reads return 0).
 
-Memory is four banks of 32 words: bank `b` = words `32b … 32b+31`. Each bank
+Memory is three banks of 32 words (0x0000–0x017F; bank 3 does not exist and reads as `0xF0000`): bank `b` = words `32b … 32b+31`. Each bank
 has one owner engine (`BANK_OWNER`). An engine fetching from a bank it does
 not own gets `0xF0000`, a reserved opcode, so it halts with `ERR`: a
 misconfigured program fails loudly instead of running another engine's code.
