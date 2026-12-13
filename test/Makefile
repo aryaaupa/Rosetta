@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = rosetta_top.v
+PROJECT_SOURCES = rosetta_top.v rosetta_host_spi.v rosetta_engine.v rosetta_fifo.v
 
 ifneq ($(GATES),yes)
 
@@ -37,6 +37,8 @@ endif
 
 # Allow sharing configuration between design and testbench via `include`:
 COMPILE_ARGS 		+= -I$(SRC_DIR)
+
+export PYTHONPATH := $(PWD)/../tools:$(PYTHONPATH)
 
 # Include the testbench sources:
 VERILOG_SOURCES += $(PWD)/tb.v

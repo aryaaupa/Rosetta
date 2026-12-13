@@ -48,9 +48,10 @@ def _strip(line):
 
 
 class Assembler:
-    def __init__(self, text, defines=None):
+    def __init__(self, text, defines=None, origin=0):
         self.text = text
         self.defines = dict(defines or {})
+        self.origin = origin
 
     # ---- value parsing -------------------------------------------------
     def num(self, tok, lineno):
@@ -66,7 +67,7 @@ class Assembler:
 
     # ---- main ----------------------------------------------------------
     def assemble(self):
-        self.prog = Program()
+        self.prog = Program(origin=self.origin)
         lines = self.text.splitlines()
         # pass 1: directives that affect layout, and labels
         pending = []
@@ -304,8 +305,10 @@ class Assembler:
         raise err(f"unknown instruction '{mnem}'")
 
 
-def assemble(text, defines=None):
-    return Assembler(text, defines).assemble()
+def assemble(text, defines=None, origin=0):
+    """Assemble `text`. `origin` places the program (e.g. 32*b for bank b);
+    a .origin directive in the source overrides it."""
+    return Assembler(text, defines, origin).assemble()
 
 
 def main(argv=None):
