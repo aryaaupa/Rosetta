@@ -19,6 +19,7 @@ CLK_PS = 20834            # 48 MHz
 CLK_NS = CLK_PS / 1000
 SPI_HALF = 5              # HSCK = clk / 10
 
+FIFO_DEPTH = 2
 ENG_CFG = 0x1000
 ENG_DATA = 0x2000
 GLOBAL = 0x3000
@@ -116,6 +117,33 @@ class Chip:
 
     async def pop(self, engine):
         return int.from_bytes(bytes(await self.read(ENG_DATA + 0x10 * engine + 4, 4)), "little")
+
+    async def push_words(self, engine, words):
+        """Push all `words`, bursting as many as fit each time (TX window wraps)."""
+        words = list(words)
+        while words:
+            tx, _ = await self.counts(engine)
+            n = min(FIFO_DEPTH - tx, len(words))
+            if n:
+                data = b"".join((w & 0xFFFFFFFF).to_bytes(4, "little") for w in words[:n])
+                await self.write(ENG_DATA + 0x10 * engine, list(data))
+                words = words[n:]
+
+    async def pop_available(self, engine):
+        """Pop every word currently in the RX FIFO in one burst (RX window wraps)."""
+        _, rx = await self.counts(engine)
+        if not rx:
+            return []
+        raw = bytes(await self.read(ENG_DATA + 0x10 * engine + 4, 4 * rx))
+        return [int.from_bytes(raw[4 * i:4 * i + 4], "little") for i in range(rx)]
+
+    async def pop_words(self, engine, n, timeout_clocks=200000):
+        got, waited = [], 0
+        while len(got) < n:
+            got += await self.pop_available(engine)
+            waited += 1000
+            assert waited < timeout_clocks * 10, f"timed out waiting for {n} RX words"
+        return got
 
     async def counts(self, engine):
         v = (await self.read(ENG_DATA + 0x10 * engine + 8))[0]

@@ -35,7 +35,7 @@ the RTL is built; every change is recorded in the changelog at the bottom.
 
 | Resource | Count | Notes |
 |---|---|---|
-| Engines | 3 (E0–E2), `NUM_ENGINES` parameter | Independent, all run at `clk` (target 48 MHz signed off, 60 MHz typical) |
+| Engines | 3 (E0–E2), `NUM_ENGINES` parameter; TX/RX FIFOs 2 words each | Independent, all run at `clk` (target 48 MHz signed off, 60 MHz typical) |
 | Instruction memory | 3 banks × 32 × 20 bit | Each bank has one owner engine (configurable); an engine may own several banks (programs up to 96 words) |
 | Protocol pins | 19 (P0–P18) | See §6 |
 | Shared flags | 8 (F0–F7) | Set, clear and wait from any engine; readable and writable by host; F7–F4 can raise the host IRQ |
@@ -290,6 +290,14 @@ halt, single-step, `PC/X/Y/ISR/OSR/NOW/DL` readback and instruction injection
   so instead of lowering the clock the design dropped to three engines (and
   three 32-word banks) and shares one adder, one source mux and the shifters
   across instructions, as planned below.
+- **Update (week 2, layout results).** With three engines and 2-word FIFOs
+  the 8x4 layout completes: about 52% placement utilisation, DRC, LVS and
+  antenna all clean. Static timing gave a maximum clock of 33.9 MHz at the
+  slow corner (1.08 V, 125 °C), 54.2 MHz typical (1.2 V, 25 °C) and 84.5 MHz
+  fast. Sign-off is therefore at **33 MHz worst case**; at room temperature
+  the expected maximum is about 54 MHz, so the 48 MHz demo clock should
+  work but is not guaranteed. All firmware timing is in ticks, so it runs
+  at any clock with recalculated divisors.
 - **Clock target 48 MHz, four engines, engine count is a parameter.** Tiny
   Tapeout confirmed 60 MHz is fine for the board clock and estimates pad output
   up to ~66 MHz, so pins are not the limit. 48 MHz gives exactly 32 clocks per

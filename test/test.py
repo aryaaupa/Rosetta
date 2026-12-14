@@ -51,10 +51,11 @@ async def test_all_engines_uart_at_once(dut):
         pin = 13 + e
         await chip.configure(e, prog, Config(set_base=pin, set_count=1, out_base=pin,
                                              out_count=1, out_right=1), pin_mask=1 << pin)
-        for word in [rates[e]] + payloads[e]:      # 4 words: fills the TX FIFO exactly
-            await chip.push(e, word)
+        await chip.push_words(e, [rates[e], payloads[e][0]])   # fills the 2-deep FIFO
     chip.start_capture()
     await chip.start((1 << NUM_ENGINES) - 1)
+    for e in range(NUM_ENGINES):                   # stream the rest while running
+        await chip.push_words(e, payloads[e][1:])
     await ClockCycles(dut.clk, 40 * 11 * 3 + 400)
     chip.stop_capture()
     for e in range(NUM_ENGINES):

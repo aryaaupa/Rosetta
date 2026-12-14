@@ -1,4 +1,4 @@
-# Rosetta host interface and register map — v0.4
+# Rosetta host interface and register map — v0.5
 
 ## SPI protocol
 
@@ -18,6 +18,11 @@ A transaction is `HCS_n` low, then:
 On reads, the byte at the current address is captured when its first bit
 is clocked, so side effects (FIFO pops) happen only for bytes the host
 actually clocks.
+
+**FIFO bursts.** Inside engine data space the address does not run past a
+FIFO word: after offset 0x03 it wraps to 0x00 and after 0x07 to 0x04. One
+transaction can therefore push or pop any number of words at 4 bytes each
+(plus the 3-byte header). Read the counts at offset 0x08 first.
 
 ## Address map
 
@@ -62,8 +67,8 @@ Reset value of every field is 0, except `OUT_RIGHT` = 1.
 | Offset | R/W | Meaning |
 |---|---|---|
 | 0x00–0x03 | W | TX FIFO word; writing 0x03 pushes `{b3, b2, b1, b0}` (ignored if full) |
-| 0x04–0x07 | R | RX FIFO head; reading 0x07 pops |
-| 0x08 | R | bits 2:0 TX count, 6:4 RX count |
+| 0x04–0x07 | R | RX FIFO head; reading 0x07 pops (an empty FIFO reads 0) |
+| 0x08 | R | bits 2:0 TX count, 6:4 RX count (FIFOs are 2 words deep) |
 | 0x09 | R | engine `status` (SEMANTICS.md table E) |
 | 0x0A | R | `PC` |
 | 0x0B | R | `X` low byte |

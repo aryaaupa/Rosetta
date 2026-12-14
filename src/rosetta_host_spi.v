@@ -50,6 +50,12 @@ module rosetta_host_spi (
   reg [7:0]  cmd, tx_sh;
   reg [15:0] addr;
 
+  // Burst access to the FIFO ports: within engine data space (0x20xx), the
+  // TX word (offsets 0-3) and RX word (4-7) windows wrap, so one transaction
+  // can push or pop many words: 3 header bytes + 4 per word.
+  wire        fifo_win  = (addr[15:8] == 8'h20) && !addr[3] && (addr[1:0] == 2'b11);
+  wire [15:0] next_addr = fifo_win ? {addr[15:2], 2'b00} : addr + 16'd1;
+
   assign miso      = tx_sh[7];
   assign bus_raddr = addr;
   wire [7:0] byte_in = {sh, mosi};
@@ -78,7 +84,7 @@ module rosetta_host_spi (
               if (cmd == CMD_WRITE) begin
                 bus_we <= 1'b1; bus_waddr <= addr; bus_wdata <= byte_in;
               end
-              addr <= addr + 16'd1;
+              addr <= next_addr;
             end
           endcase
         end

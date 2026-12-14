@@ -39,20 +39,26 @@ async def test_uart_rx(dut):
 
     frames = [(0x5A, True, 1.02), (0xC3, True, 0.98), (0x77, False, 1.0),
               (0x01, True, 1.0), (0xFE, True, 1.02)]
-    for byte, stop_ok, skew in frames:
-        t = bit * skew
-        levels = [0] + [(byte >> k) & 1 for k in range(8)] + [int(stop_ok)]
-        acc = 0.0
-        for lv in levels:
-            chip.set_inputs(0b11110 | lv)
-            acc += t
-            n = int(round(acc))
-            acc -= n
-            await ClockCycles(dut.clk, n)
-        chip.set_inputs(0b11111)
-        await ClockCycles(dut.clk, 3 * bit)
+
+    async def sender():
+        for byte, stop_ok, skew in frames:
+            t = bit * skew
+            levels = [0] + [(byte >> k) & 1 for k in range(8)] + [int(stop_ok)]
+            acc = 0.0
+            for lv in levels:
+                chip.set_inputs(0b11110 | lv)
+                acc += t
+                n = int(round(acc))
+                acc -= n
+                await ClockCycles(dut.clk, n)
+            chip.set_inputs(0b11111)
+            await ClockCycles(dut.clk, 12 * bit)     # idle gap lets the host drain the FIFO
+
+    task = cocotb.start_soon(sender())
     expected = [b for b, ok, _ in frames if ok]
-    got = [await chip.pop(0) for _ in expected]
+    got = await chip.pop_words(0, len(expected))
+    await task
+    await ClockCycles(dut.clk, 4 * bit)
     _, rx_left = await chip.counts(0)
     assert got == expected, f"received {[hex(g) for g in got]}, expected {[hex(e) for e in expected]}"
     assert rx_left == 0, "framing-error frame was not dropped"
@@ -71,9 +77,6 @@ async def test_spi_master_mode0(dut):
                                          div=3), pin_mask=(1 << CS) | (1 << SCK) | (1 << MOSI))
     sent = [0xA5, 0x3C, 0x00, 0xFF]
     reply = [0x81, 0x7E, 0xC9, 0x12]
-    for b in sent:
-        await chip.push(0, b)
-
     # Emulated mode-0 slave: MISO changes on SCK falling edges (and on CS low).
     trace = {"CS": [], "SCK": [], "MOSI": [], "MISO": []}
     # byte index = number of CS_n falling edges seen so far - 1. (CS_n is low
@@ -105,10 +108,15 @@ async def test_spi_master_mode0(dut):
             prev_cs, prev_sck = cs, sck
 
     task = cocotb.start_soon(slave())
+    await chip.push_words(0, sent[:2])
     await chip.start(0x1)
-    await ClockCycles(dut.clk, 4 * 8 * 6 * 4 + 400)
+    got = []
+    for b in sent[2:]:
+        await chip.push_words(0, [b])
+        got += await chip.pop_available(0)
+    got += await chip.pop_words(0, len(reply) - len(got))
+    await ClockCycles(dut.clk, 400)
     task.cancel()
-    got = [await chip.pop(0) for _ in reply]
     assert seen_mosi == sent, f"slave saw MOSI {[hex(x) for x in seen_mosi]}"
     assert got == reply, f"chip read MISO {[hex(x) for x in got]}"
     if have_sigrok():
@@ -184,9 +192,6 @@ async def test_i2c_master_with_stretching_and_nack(dut):
     await chip.write(GLOBAL + 0x05, [0b11])            # open-drain on P0, P1
     START, STOP = 1 << 8, 1 << 9
     words = [0xA0 | START, 0x12, 0x34 | STOP, 0xB0 | START | STOP]   # 0x50 write; 0x58 absent
-    for w in words:
-        await chip.push(0, w)
-
     slave = I2CSlave(addr=0x50, stretch=60)
     trace = {"SDA": [], "SCL": []}
 
@@ -204,10 +209,15 @@ async def test_i2c_master_with_stretching_and_nack(dut):
             trace["SCL"].append(scl)
 
     task = cocotb.start_soon(bus())
+    await chip.push_words(0, words[:2])
     await chip.start(0x1)
-    await ClockCycles(dut.clk, 4 * 9 * 18 * 7 + 3000)
+    acks = []
+    for w in words[2:]:
+        await chip.push_words(0, [w])
+        acks += [a & 1 for a in await chip.pop_available(0)]
+    acks += [a & 1 for a in await chip.pop_words(0, len(words) - len(acks))]
+    await ClockCycles(dut.clk, 3000)
     task.cancel()
-    acks = [await chip.pop(0) & 1 for _ in words]
     assert acks == [0, 0, 0, 1], f"ACK bits {acks}: expected ACK, ACK, ACK, NACK"
     kinds = [k for k, _ in slave.log]
     data = [b for k, b in slave.log if b is not None]

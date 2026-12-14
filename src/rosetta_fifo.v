@@ -31,7 +31,7 @@ module rosetta_fifo #(
 
   assign empty = (cnt == 0);
   assign full  = (cnt == DEPTH);
-  assign head  = mem[rd];
+  assign head  = empty ? {WIDTH{1'b0}} : mem[rd];   // never expose unwritten storage
   assign count = cnt;
 
   wire do_push = push && !full;

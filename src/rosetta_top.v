@@ -11,7 +11,8 @@
 `default_nettype none
 
 module tt_um_aryaaupa_rosetta #(
-    parameter NUM_ENGINES = 3      // one 32-word instruction bank per engine
+    parameter NUM_ENGINES = 3,     // one 32-word instruction bank per engine
+    parameter FIFO_LOG2   = 1      // TX/RX FIFO depth = 2 words (area: see docs/ISA.md 8)
 ) (
     input  wire [7:0] ui_in,    // [0] HCS_n, [1] HSCK, [2] HMOSI, [7:3] P8..P12
     output wire [7:0] uo_out,   // [0] HMISO, [1] HIRQ, [7:2] P13..P18
@@ -193,12 +194,15 @@ module tt_um_aryaaupa_rosetta #(
         wire host_pop  = bus_re && bus_re_addr[15:4] == (12'h200 + e) && bus_re_addr[3:0] == 4'h7;
         wire        tx_empty, tx_full, rx_empty, rx_full, tx_pop, rx_push;
         wire [31:0] tx_head, rx_data;
-        rosetta_fifo txf (.clk(clk), .rst_n(rstn), .push(host_push), .din({bus_wdata, tx_stage}),
+        wire [FIFO_LOG2:0] txc, rxc;
+        assign e_txcnt[e] = {{(2-FIFO_LOG2){1'b0}}, txc};
+        assign e_rxcnt[e] = {{(2-FIFO_LOG2){1'b0}}, rxc};
+        rosetta_fifo #(.DEPTH_LOG2(FIFO_LOG2)) txf (.clk(clk), .rst_n(rstn), .push(host_push), .din({bus_wdata, tx_stage}),
                           .pop(tx_pop), .head(tx_head), .empty(tx_empty), .full(tx_full),
-                          .count(e_txcnt[e]));
-        rosetta_fifo rxf (.clk(clk), .rst_n(rstn), .push(rx_push), .din(rx_data),
+                          .count(txc));
+        rosetta_fifo #(.DEPTH_LOG2(FIFO_LOG2)) rxf (.clk(clk), .rst_n(rstn), .push(rx_push), .din(rx_data),
                           .pop(host_pop), .head(e_rxhead[e]), .empty(rx_empty), .full(rx_full),
-                          .count(e_rxcnt[e]));
+                          .count(rxc));
 
         // ---- instruction fetch: from the bank, only if this engine owns it
         wire [1:0] bank = e_pc[e][6:5];
