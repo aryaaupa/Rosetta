@@ -46,7 +46,7 @@ MUTANTS = [
      "if (run_c == cfg_run_n) begin n_runhit = 1'b1; n_run = 4'd0; end",
      "if (run_c == cfg_run_n) begin n_runhit = 1'b1; n_run = run_c; end"),
     ("cells see later cells combinationally", "rosetta_engine.v",
-     "wire [3:0] cv   = (cell_o & lowm) | (q & ~lowm);", "wire [3:0] cv   = q;"),
+     "          assign cv[cj] = cell_o[cj];", "          assign cv[cj] = q[cj];"),
     ("cell clock-enable ignored", "rosetta_engine.v",
      "if (!cfg_cell_ce[ci] || strobe) n_q[ci] = cell_f[ci];", "n_q[ci] = cell_f[ci];"),
     ("pin override 0 wins over 1", "rosetta_engine.v",

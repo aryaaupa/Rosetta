@@ -275,8 +275,17 @@ module rosetta_engine (
   genvar ck;
   generate
     for (ck = 0; ck < 4; ck = ck + 1) begin : g_cell
-      wire [3:0] lowm = (4'b0001 << ck) - 4'b0001;          // cells below k
-      wire [3:0] cv   = (cell_o & lowm) | (q & ~lowm);
+      // cells below k are seen combinationally, k and above only as flops.
+      // Built per bit at elaboration time so no loop exists even structurally.
+      wire [3:0] cv;
+      genvar cj;
+      for (cj = 0; cj < 4; cj = cj + 1) begin : g_cv
+        if (cj < ck) begin : g_comb
+          assign cv[cj] = cell_o[cj];
+        end else begin : g_flop
+          assign cv[cj] = q[cj];
+        end
+      end
       wire [15:0] sel = cfg_cell_sel[16*ck +: 16];
       wire [3:0] idx  = {src_bit(sel[15:12], cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
                          src_bit(sel[11:8],  cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),

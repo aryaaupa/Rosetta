@@ -14,6 +14,10 @@ jobs:
         run: pip install -r test/requirements.txt
       - name: Assembler and mutation-runner regression tests
         run: PYTHONPATH=tools python -m pytest test/unit -q
+      - name: Structural check (logic loops, drivers) as the layout flow does
+        run: |
+          pip install yowasp-yosys
+          cd src && yowasp-yosys -q -p "read_verilog -sv rosetta_top.v rosetta_host_spi.v rosetta_engine.v rosetta_fifo.v; hierarchy -top tt_um_aryaaupa_rosetta; proc; check -assert"
       - name: Engine tests (lockstep vs golden model, sigrok oracle)
         run: |
           make -C test/engine
