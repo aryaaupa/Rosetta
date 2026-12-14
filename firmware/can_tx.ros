@@ -1,0 +1,68 @@
+; CAN 2.0A transmitter (TX pin to a transceiver: 0 = dominant).
+; CAN-specific behaviour is bit-pipe configuration (see test/test_can.py):
+;   CRC unit: poly 0x4599, init 0, width 15, fed by `out ... pipe`
+;   run unit: mode 2 (equal neighbours), N = 5  -> stuff after 5 equal bits
+;   cell 0:   = LAST (the last bit on the wire), read by `jmp lut`
+; Pins: SET and OUT window = TX (1 pin). Config: OUT_RIGHT = 0 (MSB first),
+; IN_RIGHT = 0, AUTOPULL = 1, PULL_THRESH = 32.
+; TX FIFO: word 0 = ticks per bit. Per frame: one word = S, the number of
+; bits from SOF to the end of the data field; then ceil(S/32) words holding
+; those bits MSB first. The firmware adds stuffing, CRC-15, delimiters, ACK
+; slot (sent recessive), EOF and intermission.
+.program can_tx
+        set   pins, 1          ; recessive
+        set   pindirs, 1
+        pull  block
+        out   x, 32            ; X = ticks per bit
+.wrap_target
+        pull  block
+        out   y, 32            ; Y = S
+        sub   y, 1
+        bit   crc, 5           ; CRC <- 0, feed on
+        bit   run, 3
+        pull  block            ; first frame word (later words autopull)
+        tick  now+2
+bits:   tick  wait
+        out   pins, 1 pipe
+        tick  dl+x
+        jmp   run, stuff
+next:   jmp   y--, bits
+        bit   crc, 2           ; CRC sequence: 15 bits, MSB first, also stuffed
+        in    crc, 15
+        mov   osr, isr
+        out   null, 17
+        set   y, 14
+cbits:  tick  wait
+        out   pins, 1 pipe
+        tick  dl+x
+        jmp   run, cstuff
+cnext:  jmp   y--, cbits
+        set   y, 12            ; CRC delim, ACK slot, ACK delim, EOF x7, intermission x3
+tail:   tick  wait
+        set   pins, 1
+        tick  dl+x
+        jmp   y--, tail
+        tick  wait
+.wrap
+stuff:  jmp   lut, s0          ; stuff bit = complement of the last bit
+        tick  wait
+        set   pins, 1
+        bit   strobe, 1
+        tick  dl+x
+        jmp   next
+s0:     tick  wait
+        set   pins, 0
+        bit   strobe, 0
+        tick  dl+x
+        jmp   next
+cstuff: jmp   lut, c0
+        tick  wait
+        set   pins, 1
+        bit   strobe, 1
+        tick  dl+x
+        jmp   cnext
+c0:     tick  wait
+        set   pins, 0
+        bit   strobe, 0
+        tick  dl+x
+        jmp   cnext

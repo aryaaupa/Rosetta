@@ -42,7 +42,7 @@ def test_origin_override_and_labels_remain_consistent():
 
 
 # Banks each program may occupy (chip: 3 banks of 32 words). Default 1.
-BANK_BUDGET = {"usb_ls_tx.ros": 2}
+BANK_BUDGET = {"usb_ls_tx.ros": 2, "can_tx.ros": 2}
 
 
 @pytest.mark.parametrize("filename", sorted((ROOT / "firmware").glob("*.ros")))
