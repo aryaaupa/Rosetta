@@ -22,7 +22,7 @@ python -m cocotb_tools.check_results test/results.xml
 make -C test/engine
 python -m cocotb_tools.check_results test/engine/results.xml
 
-# Eleven RTL mutations, scored only after an unmodified baseline passes
+# RTL mutations (core and bit pipe), scored only after an unmodified baseline passes
 python test/engine/mutation_test.py
 ```
 
@@ -37,7 +37,7 @@ as detected only when an executed test records an `AssertionError`, with the
 same test identities as its passing baseline. Missing simulators, failed
 compilation/imports/decoders, missing or malformed XML, skipped tests and
 unexpected test sets abort the run with exit code 2. Exit code 1 means at least
-one mutant survived; 0 means all eleven were caught. A failed tool command is
+one mutant survived; 0 means every mutant was caught. A failed tool command is
 never evidence of a detected hardware bug.
 
 ## Waveforms and gate-level checks

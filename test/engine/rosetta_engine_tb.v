@@ -32,6 +32,19 @@ module rosetta_engine_tb (
     input  wire [6:0]  cfg_wrap_top,
     input  wire [6:0]  cfg_start_pc,
     input  wire [1:0]  cfg_engine_id,
+    input  wire [15:0] cfg_crc_poly,
+    input  wire [15:0] cfg_crc_init,
+    input  wire [15:0] cfg_crc_res,
+    input  wire [3:0]  cfg_crc_wm1,
+    input  wire [1:0]  cfg_crc_feed,
+    input  wire [3:0]  cfg_run_n,
+    input  wire [1:0]  cfg_run_mode,
+    input  wire [63:0] cfg_cell_tt,
+    input  wire [63:0] cfg_cell_sel,
+    input  wire [3:0]  cfg_cell_reg,
+    input  wire [3:0]  cfg_cell_ce,
+    input  wire [7:0]  cfg_ovr0,
+    input  wire [7:0]  cfg_ovr1,
     // instruction memory write port
     input  wire        imem_we,
     input  wire [6:0]  imem_waddr,
@@ -61,7 +74,10 @@ module rosetta_engine_tb (
     output wire [15:0] dbg_now,
     output wire [15:0] dbg_dl,
     output wire [4:0]  dbg_dcnt,
-    output wire [7:0]  dbg_status
+    output wire [7:0]  dbg_status,
+    output wire [15:0] dbg_crc,
+    output wire [3:0]  dbg_run,
+    output wire [3:0]  dbg_q
 );
   reg [19:0] imem [0:127];
   wire [6:0] imem_addr;
@@ -102,6 +118,10 @@ module rosetta_engine_tb (
     .cfg_pull_thresh(cfg_pull_thresh), .cfg_push_thresh(cfg_push_thresh),
     .cfg_wrap_bottom(cfg_wrap_bottom), .cfg_wrap_top(cfg_wrap_top),
     .cfg_start_pc(cfg_start_pc), .cfg_engine_id(cfg_engine_id),
+    .cfg_crc_poly(cfg_crc_poly), .cfg_crc_init(cfg_crc_init), .cfg_crc_res(cfg_crc_res),
+    .cfg_crc_wm1(cfg_crc_wm1), .cfg_crc_feed(cfg_crc_feed), .cfg_run_n(cfg_run_n),
+    .cfg_run_mode(cfg_run_mode), .cfg_cell_tt(cfg_cell_tt), .cfg_cell_sel(cfg_cell_sel),
+    .cfg_cell_reg(cfg_cell_reg), .cfg_cell_ce(cfg_cell_ce), .cfg_ovr0(cfg_ovr0), .cfg_ovr1(cfg_ovr1),
     .imem_addr(imem_addr), .imem_data(imem[imem_addr]),
     .pins_in({13'd0, sync2}), .pins_out(pins_out), .pins_oe(pins_oe),
     .flags(flags), .flag_set(fset), .flag_clr(fclr),
@@ -109,7 +129,8 @@ module rosetta_engine_tb (
     .rx_full(rx_full), .rx_push(rx_push), .rx_data(rx_data),
     .dbg_pc(dbg_pc), .dbg_x(dbg_x), .dbg_y(dbg_y), .dbg_isr(dbg_isr), .dbg_osr(dbg_osr),
     .dbg_isrc(dbg_isrc), .dbg_osrc(dbg_osrc), .dbg_now(dbg_now), .dbg_dl(dbg_dl),
-    .dbg_dcnt(dbg_dcnt), .dbg_status(dbg_status)
+    .dbg_dcnt(dbg_dcnt), .dbg_status(dbg_status),
+    .dbg_crc(dbg_crc), .dbg_run(dbg_run), .dbg_q(dbg_q)
   );
 
   initial begin

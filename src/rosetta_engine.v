@@ -36,6 +36,20 @@ module rosetta_engine (
     input  wire [6:0]  cfg_wrap_top,
     input  wire [6:0]  cfg_start_pc,
     input  wire [1:0]  cfg_engine_id,
+    // bit pipe (docs/SEMANTICS.md section 7)
+    input  wire [15:0] cfg_crc_poly,
+    input  wire [15:0] cfg_crc_init,
+    input  wire [15:0] cfg_crc_res,
+    input  wire [3:0]  cfg_crc_wm1,
+    input  wire [1:0]  cfg_crc_feed,
+    input  wire [3:0]  cfg_run_n,
+    input  wire [1:0]  cfg_run_mode,
+    input  wire [63:0] cfg_cell_tt,
+    input  wire [63:0] cfg_cell_sel,
+    input  wire [3:0]  cfg_cell_reg,
+    input  wire [3:0]  cfg_cell_ce,
+    input  wire [7:0]  cfg_ovr0,
+    input  wire [7:0]  cfg_ovr1,
 
     // instruction memory (combinational read)
     output wire [6:0]  imem_addr,
@@ -43,7 +57,7 @@ module rosetta_engine (
 
     // pins (already synchronised), 32-bit virtual space, P0..P18 real
     input  wire [31:0] pins_in,
-    output reg  [31:0] pins_out,
+    output wire [31:0] pins_out,      // ODR with bit-pipe pin overrides
     output reg  [31:0] pins_oe,
 
     // shared flags
@@ -70,7 +84,10 @@ module rosetta_engine (
     output wire [15:0] dbg_now,
     output wire [15:0] dbg_dl,
     output wire [4:0]  dbg_dcnt,
-    output wire [7:0]  dbg_status
+    output wire [7:0]  dbg_status,
+    output wire [15:0] dbg_crc,
+    output wire [3:0]  dbg_run,
+    output wire [3:0]  dbg_q
 );
 
   localparam [31:0] PIN_MASK = 32'h0007_FFFF;
@@ -84,13 +101,21 @@ module rosetta_engine (
   reg [4:0]  dcnt;
   reg        armed, exec_pending, st_timeout, st_late, st_err, st_halt;
   reg [19:0] exec_word;
+  reg [31:0] odr;                                   // output data latches
+  reg [15:0] crc;
+  reg [3:0]  rlc, q;                               // rlc: run-length count
+  reg        crc_en, runhit, last, phase;
+  reg [1:0]  force_r;
+  assign dbg_crc = crc; assign dbg_run = rlc; assign dbg_q = q;
 
   assign imem_addr = pc;
   assign dbg_pc = pc;  assign dbg_x = x;  assign dbg_y = y;
   assign dbg_isr = isr; assign dbg_osr = osr; assign dbg_isrc = isrc; assign dbg_osrc = osrc;
   assign dbg_now = now; assign dbg_dl = dl; assign dbg_dcnt = dcnt;
 
-  wire [7:0] status = {st_halt, st_err, rx_full, tx_empty, 1'b0, 1'b0, st_late, st_timeout};
+  wire [3:0] cell_o;                     // bit-pipe cell outputs (assigned below)
+  wire       crcok_w;
+  wire [7:0] status = {st_halt, st_err, rx_full, tx_empty, crcok_w, runhit, st_late, st_timeout};
   assign dbg_status = status;
 
   // ------------------------------------------------------------------
@@ -159,28 +184,32 @@ module rosetta_engine (
 
 
   // one 32-bit source mux shared by in and mov (mov encoding; in is remapped)
-  reg [2:0]  src_sel;
+  reg [3:0]  src_sel;
   always @* begin
     if (is_in) case (a[10:8])
-      3'd0: src_sel = 3'd0;   // pins
-      3'd1: src_sel = 3'd1;   // x
-      3'd2: src_sel = 3'd2;   // y
-      3'd4: src_sel = 3'd6;   // isr
-      3'd5: src_sel = 3'd7;   // osr
-      default: src_sel = 3'd3; // null, lut, crc (v0.4) read 0
-    endcase else src_sel = a[5:3];
+      3'd0: src_sel = 4'd0;   // pins
+      3'd1: src_sel = 4'd1;   // x
+      3'd2: src_sel = 4'd2;   // y
+      3'd4: src_sel = 4'd6;   // isr
+      3'd5: src_sel = 4'd7;   // osr
+      3'd6: src_sel = 4'd8;   // lut (cell outputs)
+      3'd7: src_sel = 4'd9;   // crc
+      default: src_sel = 4'd3; // null
+    endcase else src_sel = {1'b0, a[5:3]};
   end
   reg [31:0] mov_s;
   always @* begin
     case (src_sel)
-      3'd0: mov_s = pin_in;
-      3'd1: mov_s = {16'd0, x};
-      3'd2: mov_s = {16'd0, y};
-      3'd3: mov_s = 32'd0;
-      3'd4: mov_s = {16'd0, now};
-      3'd5: mov_s = {24'd0, status};
-      3'd6: mov_s = isr;
-      default: mov_s = osr;
+      4'd0: mov_s = pin_in;
+      4'd1: mov_s = {16'd0, x};
+      4'd2: mov_s = {16'd0, y};
+      4'd4: mov_s = {16'd0, now};
+      4'd5: mov_s = {24'd0, status};
+      4'd6: mov_s = isr;
+      4'd7: mov_s = osr;
+      4'd8: mov_s = {28'd0, cell_o};
+      4'd9: mov_s = {16'd0, crc};
+      default: mov_s = 32'd0;
     endcase
   end
   wire [31:0] in_v = mov_s & m_n;
@@ -207,6 +236,63 @@ module rosetta_engine (
   wire [31:0] out_v   = cfg_out_right ? (osr_src_w & m_n) : rs_out;
   wire [31:0] out_osr = cfg_out_right ? rs_out : ls_out;
 
+  // ------------------------------------------------------------------
+  // Bit pipe (SEMANTICS.md 7): strobes, LUT cells, CRC and run units.
+  wire exec_tick = run && !st_halt && (dcnt == 5'd0);
+  wire pipe_n1   = (a[7:3] == 5'd1);
+  wire in_ok     = !(cfg_autopush && ({1'b0, isrc} + {1'b0, n}) >= {1'b0, push_thr} && rx_full);
+  wire out_ok    = !(cfg_autopull && osrc >= pull_thr && tx_empty);
+  wire is_bit    = (op == 4'hA);
+  wire stb_in    = exec_tick && is_in  && a[2] && pipe_n1 && in_ok;
+  wire stb_out   = exec_tick && is_out && a[2] && pipe_n1 && out_ok;
+  wire stb_bit   = exec_tick && is_bit && (a[10:8] == 3'd2);
+  wire strobe    = stb_in | stb_out | stb_bit;
+  wire tx_eff    = stb_out ? out_v[0] : (stb_bit && !a[1]) ? a[0] : last;
+  wire r_bit     = stb_out ? out_v[0] : stb_in ? in_v[0] : (a[1] ? cell_o[0] : a[0]);
+  wire crc_fed   = crc_en && ((stb_out && cfg_crc_feed[0]) || (stb_in && cfg_crc_feed[1]));
+
+  wire [15:0] crc_mask = 16'hFFFF >> (4'd15 - cfg_crc_wm1);
+  assign crcok_w = ((crc ^ cfg_crc_res) & crc_mask) == 16'd0;
+  wire        crc_msb = crc[cfg_crc_wm1];
+  wire [3:0]  bp_pins = {pins_in[cfg_in_base + 5'd3], pins_in[cfg_in_base + 5'd2],
+                         pins_in[cfg_in_base + 5'd1], pins_in[cfg_in_base]};
+
+  // source bus for cell k: cells j < k are seen combinationally, j >= k as flops
+  function src_bit;
+    input [3:0] sel; input [3:0] cv;
+    input tx, lst, stb, ph, cm, rh; input [3:0] pn; input [1:0] fr;
+    begin
+      case (sel)
+        4'd0: src_bit = tx;   4'd1: src_bit = lst;  4'd2: src_bit = stb;  4'd3: src_bit = ph;
+        4'd4: src_bit = cv[0]; 4'd5: src_bit = cv[1]; 4'd6: src_bit = cv[2]; 4'd7: src_bit = cv[3];
+        4'd8: src_bit = pn[0]; 4'd9: src_bit = pn[1]; 4'd10: src_bit = pn[2]; 4'd11: src_bit = pn[3];
+        4'd12: src_bit = cm;  4'd13: src_bit = rh;  4'd14: src_bit = fr[0]; default: src_bit = fr[1];
+      endcase
+    end
+  endfunction
+
+  wire [3:0] cell_f;
+  genvar ck;
+  generate
+    for (ck = 0; ck < 4; ck = ck + 1) begin : g_cell
+      wire [3:0] lowm = (4'b0001 << ck) - 4'b0001;          // cells below k
+      wire [3:0] cv   = (cell_o & lowm) | (q & ~lowm);
+      wire [15:0] sel = cfg_cell_sel[16*ck +: 16];
+      wire [3:0] idx  = {src_bit(sel[15:12], cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
+                         src_bit(sel[11:8],  cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
+                         src_bit(sel[7:4],   cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
+                         src_bit(sel[3:0],   cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r)};
+      assign cell_f[ck] = cfg_cell_tt[16*ck + idx];
+      assign cell_o[ck] = cfg_cell_reg[ck] ? q[ck] : cell_f[ck];
+    end
+  endgenerate
+
+  // pin overrides drive the cell flip-flop outputs; override 1 wins
+  wire [31:0] ov0m = cfg_ovr0[7] ? (32'd1 << cfg_ovr0[4:0]) : 32'd0;
+  wire [31:0] ov1m = cfg_ovr1[7] ? (32'd1 << cfg_ovr1[4:0]) : 32'd0;
+  wire [31:0] po0  = (odr & ~ov0m) | (q[cfg_ovr0[6:5]] ? ov0m : 32'd0);
+  assign pins_out  = ((po0 & ~ov1m) | (q[cfg_ovr1[6:5]] ? ov1m : 32'd0)) & PIN_MASK;
+
   // pin-window writer: out pins/pindirs, mov pins, set pins/pindirs
   wire use_set = (op == 4'h6);
   wire [4:0]  w_base  = use_set ? cfg_set_base : cfg_out_base;
@@ -214,7 +300,7 @@ module rosetta_engine (
   wire [31:0] w_val   = use_set ? {24'd0, a[7:0]} : (is_out ? out_v : mov_v);
   wire [31:0] w_mask  = (w_count == 6'd0) ? 32'd0 : rotl(nmask(w_count), w_base);
   wire [31:0] w_bits  = rotl(w_val, w_base);        // bits outside w_mask are discarded
-  wire [31:0] w_odr   = ((pins_out & ~w_mask) | (w_bits & w_mask)) & PIN_MASK;
+  wire [31:0] w_odr   = ((odr & ~w_mask) | (w_bits & w_mask)) & PIN_MASK;
   wire [31:0] w_oer   = ((pins_oe  & ~w_mask) | (w_bits & w_mask)) & PIN_MASK;
 
   // shared 16-bit adder: tick (DL/NOW + imm/X) and alu (add imm, add/sub other)
@@ -258,6 +344,12 @@ module rosetta_engine (
   reg [4:0]  n_dcnt;
   reg        n_armed, n_exec_pending, n_timeout, n_late, n_err, n_halt;
   reg [19:0] n_exec_word;
+  reg [15:0] n_crc;
+  reg [3:0]  n_run, n_q, run_c;
+  reg        n_crc_en, n_runhit, n_last, n_phase, ph_t, qual;
+  reg [1:0]  n_force;
+  reg [15:0] crc_sh;
+  integer    ci;
 
   reg        complete, jump, set_exec, cond, cnd, pbit, pprev, fl;
   reg [6:0]  jtarget;
@@ -270,7 +362,9 @@ module rosetta_engine (
   always @* begin
     n_pc = pc; n_x = x; n_y = y; n_dl = dl;
     n_osr = osr; n_isr = isr; n_osrc = osrc; n_isrc = isrc;
-    n_odr = pins_out; n_oer = pins_oe; n_dcnt = dcnt;
+    n_odr = odr; n_oer = pins_oe; n_dcnt = dcnt;
+    n_crc = crc; n_crc_en = crc_en; n_run = rlc; n_runhit = runhit; n_last = last;
+    n_q = q; n_phase = phase; n_force = force_r; ph_t = 1'b0;
     n_armed = armed; n_exec_pending = exec_pending; n_exec_word = exec_word;
     n_timeout = st_timeout; n_late = st_late; n_err = st_err; n_halt = st_halt;
     tx_pop = 1'b0; rx_push = 1'b0; rx_data = isr; flag_set = 8'd0; flag_clr = 8'd0;
@@ -300,11 +394,15 @@ module rosetta_engine (
             4'd12: cond = st_late;
             4'd13: cond = flags[cfg_flag_sel];
             4'd15: cond = tx_empty;
-            default: cond = 1'b0;   // 9 run, 10 crcok, 14 lut: v0.4
+            4'd9:  cond = runhit;
+            4'd10: cond = crcok_w;
+            4'd14: cond = cell_o[0];
+            default: cond = 1'b0;
           endcase
           if (a[10:7] == 4'd2) n_x = x - 16'd1;
           if (a[10:7] == 4'd4) n_y = y - 16'd1;
           if (a[10:7] == 4'd12) n_late = 1'b0;
+          if (a[10:7] == 4'd9)  n_runhit = 1'b0;
           if (cond) begin jump = 1'b1; jtarget = a[6:0]; end
         end
         // ---------------- wait
@@ -315,7 +413,7 @@ module rosetta_engine (
             3'd0: cnd = ((a[5] ? 1'b0 : pins_in[a[4:0]]) == a[10]);
             3'd1: cnd = (pbit == a[10]);
             3'd2: cnd = (flags[a[2:0]] == a[10]);
-            3'd3: cnd = (1'b0 == a[10]);
+            3'd3: cnd = (cell_o[a[1:0]] == a[10]);
             3'd4: cnd = a[10] ? (!pprev && pbit) : (pprev && !pbit);
             3'd5: cnd = (pprev != pbit);
             3'd6: cnd = ((now[5:0] == a[5:0]) == a[10]);
@@ -328,7 +426,9 @@ module rosetta_engine (
         end
         // ---------------- in
         4'h2: begin
-          if (cfg_autopush && ({1'b0, isrc} + {1'b0, n}) >= {1'b0, push_thr} && rx_full) begin
+          if (a[2] && !pipe_n1) begin
+            n_err = 1'b1; n_halt = 1'b1; complete = 1'b0;   // only 1-bit shifts enter the pipe
+          end else if (!in_ok) begin
             complete = 1'b0;
           end else begin
             sv = in_isr;
@@ -342,7 +442,9 @@ module rosetta_engine (
         end
         // ---------------- out
         4'h3: begin
-          if (cfg_autopull && osrc >= pull_thr && tx_empty) begin
+          if (a[2] && !pipe_n1) begin
+            n_err = 1'b1; n_halt = 1'b1; complete = 1'b0;
+          end else if (!out_ok) begin
             complete = 1'b0;
           end else begin
             n_osrc = osrc;
@@ -437,11 +539,14 @@ module rosetta_engine (
             n_dl = add_out;
             if (a[10]) begin
               dd = {1'b0, n_dl} - {1'b0, now1};
-              if (dd[15]) n_late = 1'b1;               // signed 16-bit difference < 0
+              if (dd[15]) begin n_late = 1'b1; ph_t = 1'b1; end   // signed 16-bit difference < 0
               else if (dd[15:0] != 16'd0) begin n_armed = 1'b1; complete = 1'b0; end
+              else ph_t = 1'b1;
             end
           end else if (now1 != dl) begin
             complete = 1'b0;
+          end else begin
+            ph_t = 1'b1;
           end
         end
         // ---------------- alu
@@ -456,7 +561,22 @@ module rosetta_engine (
           if (a[7]) n_y = res; else n_x = res;
         end
         // ---------------- bit (v0.4)
-        4'hA: ;
+        4'hA: begin
+          case (a[10:8])
+            3'd0: begin
+              if (a[0]) n_crc = cfg_crc_init & crc_mask;
+              if (a[1]) n_crc_en = 1'b0;
+              if (a[2]) n_crc_en = 1'b1;
+            end
+            3'd1: begin
+              if (a[0]) n_run = 4'd0;
+              if (a[1]) n_runhit = 1'b0;
+            end
+            3'd2: ;                                    // strobe: handled by the bit pipe
+            3'd3: n_force = a[1:0];
+            default: begin n_err = 1'b1; n_halt = 1'b1; complete = 1'b0; end
+          endcase
+        end
         // ---------------- reserved
         default: begin n_err = 1'b1; n_halt = 1'b1; complete = 1'b0; end
       endcase
@@ -474,6 +594,24 @@ module rosetta_engine (
         else if (pc == cfg_wrap_top) n_pc = cfg_wrap_bottom;
         else                    n_pc = pc + 7'd1;
       end
+
+      // ---- bit pipe state (every executed tick)
+      for (ci = 0; ci < 4; ci = ci + 1)
+        if (!cfg_cell_ce[ci] || strobe) n_q[ci] = cell_f[ci];
+      if (strobe) begin
+        if (cfg_run_n != 4'd0) begin
+          qual  = cfg_run_mode[1] ? (r_bit == last) : (r_bit == cfg_run_mode[0]);
+          run_c = qual ? rlc + 4'd1 : (cfg_run_mode[1] ? 4'd1 : 4'd0);
+          if (run_c == cfg_run_n) begin n_runhit = 1'b1; n_run = 4'd0; end
+          else n_run = run_c;
+        end
+        if (crc_fed) begin
+          crc_sh = {crc[14:0], 1'b0} ^ ((crc_msb ^ r_bit) ? cfg_crc_poly : 16'd0);
+          n_crc  = crc_sh & crc_mask;
+        end
+        n_last = r_bit;
+      end
+      if (ph_t && complete) n_phase = ~phase;
     end
   end
 
@@ -484,7 +622,9 @@ module rosetta_engine (
       osr <= 32'd0; isr <= 32'd0; prev <= 32'd0; osrc <= 6'd0; isrc <= 6'd0;
       dcnt <= 5'd0; armed <= 1'b0; exec_pending <= 1'b0; exec_word <= 20'd0;
       st_timeout <= 1'b0; st_late <= 1'b0; st_err <= 1'b0; st_halt <= 1'b0;
-      pins_out <= 32'd0; pins_oe <= 32'd0;
+      odr <= 32'd0; pins_oe <= 32'd0;
+      crc <= 16'd0; crc_en <= 1'b0; rlc <= 4'd0; runhit <= 1'b0; last <= 1'b0;
+      q <= 4'd0; phase <= 1'b0; force_r <= 2'd0;
     end else if (cfg_restart) begin
       pc <= cfg_start_pc; dcnt <= 5'd0; st_halt <= 1'b0; st_err <= 1'b0;
       exec_pending <= 1'b0; armed <= 1'b0;
@@ -502,7 +642,9 @@ module rosetta_engine (
       dcnt <= n_dcnt; armed <= n_armed;
       exec_pending <= n_exec_pending; exec_word <= n_exec_word;
       st_timeout <= n_timeout; st_late <= n_late; st_err <= n_err; st_halt <= n_halt;
-      pins_out <= n_odr; pins_oe <= n_oer;
+      odr <= n_odr; pins_oe <= n_oer;
+      crc <= n_crc; crc_en <= n_crc_en; rlc <= n_run; runhit <= n_runhit; last <= n_last;
+      q <= n_q; phase <= n_phase; force_r <= n_force;
     end
   end
 

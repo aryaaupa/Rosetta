@@ -121,3 +121,73 @@ CRCOK; others ignored); 7 reserved → `ERR`, `HALT`.
 pins are inputs. An engine with `ENABLE = 0` holds all state except that the
 divider counter resets; `RESTART` (host pulse) sets `PC ← START_PC`, clears
 `DCNT`, `HALT`, `ERR`, `EXEC` pending, `ISR/OSR` and their counts.
+
+## 7. Bit pipe (v0.5)
+
+One per engine. Configuration (host registers, docs/REGISTERS.md):
+`CRC_POLY`, `CRC_INIT`, `CRC_RES` (16 bits each), `CRC_W` (width 1–16),
+`CRC_FEED` (bit 0: feed bits from `out`, bit 1: feed bits from `in`),
+`RUN_N` (0 = unit off, else 1–15), `RUN_MODE` (0: count 0s, 1: count 1s,
+2 or 3: count equal neighbours), four LUT cells (`TT` 16 bits, four 4-bit
+input selects, `REG`, `CE`), two pin overrides (`OVR`: enable, cell, pin).
+
+State: `CRC` (16), `CRC_EN`, `RUN` count (4), `RUNHIT`, `LAST` (last
+strobed bit), cell flip-flops `Q[3:0]`, `PHASE`, `FORCE[1:0]`.
+All reset to 0.
+
+### 7.1 Strobes
+
+A **strobe** happens on a tick where one of these *completes*:
+
+| Instruction | Strobe bit `r` | Feeds CRC? |
+|---|---|---|
+| `out dst, 1 pipe` | `v[0]` (the bit shifted out) | if `CRC_EN` and `CRC_FEED[0]` |
+| `in src, 1 pipe`  | the bit shifted in | if `CRC_EN` and `CRC_FEED[1]` |
+| `bit strobe, c`   | `c[1] ? cell0 : c[0]` | never |
+
+`out`/`in` with the `pipe` bit set and a count other than 1 set `ERR` and
+`HALT` (only single-bit shifts enter the pipe). On a strobe: the run unit
+updates, CRC updates if fed, `LAST ← r`.
+
+**CRC update** (serial Galois LFSR of width `W`): `fb = CRC[W−1] ^ r`;
+`CRC ← ((CRC << 1) ^ (fb ? CRC_POLY : 0)) & mask(W)`.
+
+**Run unit** (if `RUN_N ≠ 0`): `q` = qualifying (`r == RUN_MODE[0]` in
+modes 0–1; `r == LAST` in modes 2–3). New count `c = q ? RUN + 1 : (mode ≥ 2 ? 1 : 0)`.
+If `c == RUN_N`: `RUNHIT ← 1`, `RUN ← 0`; else `RUN ← c`.
+
+### 7.2 Instructions
+
+`bit` units: 0 `crc`: `c[0]` → `CRC ← CRC_INIT`; `c[1]` → `CRC_EN ← 0`;
+`c[2]` → `CRC_EN ← 1` (wins over `c[1]`). 1 `run`: `c[0]` → `RUN ← 0`;
+`c[1]` → `RUNHIT ← 0`. 2 `strobe`: as above. 3 `force`: `FORCE ← c[1:0]`.
+Units 4–7: `ERR`, `HALT`.
+
+`jmp run` is taken if `RUNHIT` and clears it. `jmp crcok`: `(CRC ^ CRC_RES) & mask(W) == 0`.
+`jmp lut`: cell 0 output. `wait … lut i`: cell `i & 3` output.
+`in lut, n` / `in crc, n` sources: `{Q-or-comb outputs of cells 3..0}` and
+`CRC` zero-extended. Status bits `RUNHIT`, `CRCOK` are live.
+
+`PHASE` toggles whenever a `tick … wait` completes.
+
+### 7.3 LUT cells
+
+Cell `k` output `o_k = REG_k ? Q_k : f_k`, where `f_k = TT_k[{s3,s2,s1,s0}]`
+and each `s` is source `SEL` from this table:
+
+| Sel | Source |
+|---|---|
+| 0 | **tx bit**: `v[0]` of a completing `out … pipe`, `c[0]` of a completing constant `bit strobe`; otherwise `LAST` |
+| 1 | `LAST` |
+| 2 | strobe (1 on strobe ticks) |
+| 3 | `PHASE` |
+| 4–7 | cell `j = sel − 4`: `o_j` if `j < k`, else `Q_j` (no combinational loops) |
+| 8–11 | pin `IN_BASE + 0…3` (synchronised) |
+| 12 | `CRC[W−1]` |
+| 13 | `RUNHIT` |
+| 14–15 | `FORCE[0]`, `FORCE[1]` |
+
+`Q_k ← f_k` on every executed tick if `CE_k = 0`, or only on strobe ticks if
+`CE_k = 1` ("executed tick" = not halted and not in a delay). Pin overrides
+replace the engine's output data for pin `OVR.pin` with `o_{OVR.cell}`
+(override 1 wins over override 0 on the same pin); `ODR` itself is unchanged.

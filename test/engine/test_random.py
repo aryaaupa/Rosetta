@@ -18,13 +18,17 @@ CYCLES = int(os.environ.get("RANDOM_CYCLES", "1000"))
 def random_word(rng):
     """Any 20-bit word is legal; bias fields so programs keep running and
     reach the interesting states (stalls, timeouts, deadlines, FIFO edges)."""
-    op = rng.choices(range(16), weights=[8, 5, 6, 6, 6, 6, 6, 4, 6, 6, 1] + [0.2] * 5)[0]
+    op = rng.choices(range(16), weights=[8, 5, 6, 6, 6, 6, 6, 4, 6, 6, 5] + [0.2] * 5)[0]
     ds = rng.choice([0, 0, 0, rng.randrange(4), rng.randrange(32)])
     a = rng.randrange(2048)
     if op == 0x1 and rng.random() < 0.8:   # wait: mostly with timeout
         a |= 1 << 6
     if op == 0x6 and (a >> 8) == 7 and rng.random() < 0.9:  # set: rarely reserved dst
         a &= ~(1 << 8)
+    if op in (0x2, 0x3) and (a >> 2) & 1 and rng.random() < 0.8:   # pipe: mostly legal 1-bit shifts
+        a = (a & ~(31 << 3)) | (1 << 3)
+    if op == 0xA and rng.random() < 0.9:   # bit: mostly valid units
+        a = (a & 0xFF) | (rng.randrange(4) << 8)
     if op == 0x8 and rng.random() < 0.8:   # tick: mostly short deadlines
         a = (a & 0x700) | rng.randrange(8)
     return (op << 16) | (ds << 11) | a
@@ -50,7 +54,13 @@ def random_config(rng):
         out_right=rng.randrange(2), in_right=rng.randrange(2),
         autopull=rng.randrange(2), autopush=rng.randrange(2),
         pull_thresh=rng.randrange(32), push_thresh=rng.randrange(32),
-        engine_id=rng.randrange(4))
+        engine_id=rng.randrange(4),
+        crc_poly=rng.getrandbits(16), crc_init=rng.getrandbits(16), crc_res=rng.getrandbits(16),
+        crc_wm1=rng.randrange(16), crc_feed=rng.randrange(4),
+        run_n=rng.choice([0, rng.randrange(16)]), run_mode=rng.randrange(4),
+        cell_tt=rng.getrandbits(64), cell_sel=rng.getrandbits(64),
+        cell_reg=rng.getrandbits(4), cell_ce=rng.getrandbits(4),
+        ovr0=rng.getrandbits(8), ovr1=rng.getrandbits(8))
 
 
 @cocotb.test()

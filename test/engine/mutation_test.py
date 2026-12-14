@@ -27,7 +27,8 @@ MUTANTS = [
     ("side-set loses to instruction", "rosetta_engine.v",
      "n_odr = ((n_odr & ~side_mask)", "n_odr = ((pins_out & ~side_mask)"),
     ("late flag never set", "rosetta_engine.v",
-     "if (dd[15]) n_late = 1'b1;", "if (dd[15]) n_late = 1'b0;"),
+     "if (dd[15]) begin n_late = 1'b1; ph_t = 1'b1; end",
+     "if (dd[15]) begin n_late = 1'b0; ph_t = 1'b1; end"),
     ("wrap ignored", "rosetta_engine.v",
      "else if (pc == cfg_wrap_top) n_pc = cfg_wrap_bottom;", "else if (1'b0) n_pc = cfg_wrap_bottom;"),
     ("timeout does not decrement Y", "rosetta_engine.v",
@@ -39,6 +40,18 @@ MUTANTS = [
      "wire        alu_sub = (a[10:8] == 3'd7);", "wire        alu_sub = 1'b0;"),
     ("delay field ignored", "rosetta_engine.v",
      "n_dcnt  = delay;", "n_dcnt  = 5'd0;"),
+    ("CRC feedback ignores input bit", "rosetta_engine.v",
+     "((crc_msb ^ r_bit) ? cfg_crc_poly : 16'd0)", "(crc_msb ? cfg_crc_poly : 16'd0)"),
+    ("run unit never restarts", "rosetta_engine.v",
+     "if (run_c == cfg_run_n) begin n_runhit = 1'b1; n_run = 4'd0; end",
+     "if (run_c == cfg_run_n) begin n_runhit = 1'b1; n_run = run_c; end"),
+    ("cells see later cells combinationally", "rosetta_engine.v",
+     "wire [3:0] cv   = (cell_o & lowm) | (q & ~lowm);", "wire [3:0] cv   = q;"),
+    ("cell clock-enable ignored", "rosetta_engine.v",
+     "if (!cfg_cell_ce[ci] || strobe) n_q[ci] = cell_f[ci];", "n_q[ci] = cell_f[ci];"),
+    ("pin override 0 wins over 1", "rosetta_engine.v",
+     "assign pins_out  = ((po0 & ~ov1m) | (q[cfg_ovr1[6:5]] ? ov1m : 32'd0)) & PIN_MASK;",
+     "assign pins_out  = po0 & PIN_MASK;"),
 ]
 
 MODULES = ("test_uart_tx", "test_edges", "test_random")

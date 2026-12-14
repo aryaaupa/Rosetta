@@ -65,6 +65,20 @@ class Config:
     wrap_top: int = 127
     start_pc: int = 0
     engine_id: int = 0
+    # bit pipe (SEMANTICS.md section 7); packed like the RTL ports
+    crc_poly: int = 0
+    crc_init: int = 0
+    crc_res: int = 0
+    crc_wm1: int = 15        # CRC width - 1
+    crc_feed: int = 0        # bit 0: out strobes, bit 1: in strobes
+    run_n: int = 0
+    run_mode: int = 0
+    cell_tt: int = 0         # cell k truth table at bits 16k+15..16k
+    cell_sel: int = 0        # cell k input j select at bits 16k+4j+3..16k+4j
+    cell_reg: int = 0        # bit k: cell k output is its flip-flop
+    cell_ce: int = 0         # bit k: cell k flip-flop clocks only on strobes
+    ovr0: int = 0            # [7] enable, [6:5] cell, [4:0] pin
+    ovr1: int = 0
 
 
 @dataclass
@@ -92,6 +106,69 @@ class Engine:
     late: int = 0
     err: int = 0
     halt: int = 0
+    crc: int = 0
+    crc_en: int = 0
+    run: int = 0
+    runhit: int = 0
+    last: int = 0
+    q: int = 0
+    phase: int = 0
+    force: int = 0
+
+    # ------------------------------------------------------------------ bit pipe
+    def crc_mask(self):
+        return (1 << (self.cfg.crc_wm1 + 1)) - 1
+
+    def crcok(self):
+        return int(((self.crc ^ self.cfg.crc_res) & self.crc_mask()) == 0)
+
+    def snapshot(self):
+        return dict(crc=self.crc, runhit=self.runhit, force=self.force, q=self.q,
+                    last=self.last, phase=self.phase)
+
+    def cells(self, pins, tx, strobe, st=None):
+        """Evaluate cell outputs o[0..3] (SEMANTICS.md 7.3) on state `st`
+        (default: current), which must be the state at the start of the tick.
+        Returns (o, f)."""
+        c = self.cfg
+        st = st or self.snapshot()
+        o, f = [0] * 4, [0] * 4
+        for k in range(4):
+            idx = 0
+            for j in range(4):
+                sel = (c.cell_sel >> (16 * k + 4 * j)) & 15
+                if sel == 0:
+                    v = tx
+                elif sel == 1:
+                    v = st['last']
+                elif sel == 2:
+                    v = strobe
+                elif sel == 3:
+                    v = st['phase']
+                elif sel < 8:
+                    jj = sel - 4
+                    v = o[jj] if jj < k else (st['q'] >> jj) & 1
+                elif sel < 12:
+                    v = (pins >> ((c.in_base + sel - 8) & 31)) & 1
+                elif sel == 12:
+                    v = (st['crc'] >> c.crc_wm1) & 1
+                elif sel == 13:
+                    v = st['runhit']
+                else:
+                    v = (st['force'] >> (sel - 14)) & 1
+                idx |= v << j
+            f[k] = (c.cell_tt >> (16 * k + idx)) & 1
+            o[k] = (st['q'] >> k) & 1 if (c.cell_reg >> k) & 1 else f[k]
+        return o, f
+
+    def pins_visible(self):
+        """ODR with pin overrides applied (override 1 wins)."""
+        v = self.odr
+        for ov in (self.cfg.ovr0, self.cfg.ovr1):
+            if ov & 0x80:
+                pin, cell = ov & 31, (ov >> 5) & 3
+                v = (v & ~(1 << pin)) | (((self.q >> cell) & 1) << pin)
+        return v & PIN_MASK
 
     def restart(self):
         self.pc = self.cfg.start_pc
@@ -102,11 +179,11 @@ class Engine:
         return dict(pc=self.pc, x=self.x, y=self.y, osr=self.osr, isr=self.isr,
                     osrc=self.osrc, isrc=self.isrc, now=self.now, dl=self.dl,
                     odr=self.odr, oer=self.oer, dcnt=self.dcnt,
-                    status=self.status(0, 0))
+                    status=self.status(0, 0), crc=self.crc, run=self.run, q=self.q)
 
     def status(self, tx_empty, rx_full):
-        return (self.timeout | self.late << 1 | tx_empty << 4 | rx_full << 5 |
-                self.err << 6 | self.halt << 7)
+        return (self.timeout | self.late << 1 | self.runhit << 2 | self.crcok() << 3 |
+                tx_empty << 4 | rx_full << 5 | self.err << 6 | self.halt << 7)
 
     # ------------------------------------------------------------------
     def clock(self, pins, flags, tx_empty, tx_head, rx_full):
@@ -139,6 +216,14 @@ class Engine:
 
         complete, jump, new_exec = True, None, None
         x, y = self.x, self.y
+        strobe, r, tx, crc_feed_ok, phase_toggle = 0, 0, self.last, 0, 0
+        pipe_err = False
+        # cells as seen by instructions that read them (tx = LAST; strobe only
+        # for a completing `in ... pipe` or `bit strobe, lut`)
+        pre = self.snapshot()            # cells always see start-of-tick state
+
+        def live_cells(strobe_flag):
+            return self.cells(pins, pre['last'], strobe_flag, pre)[0]
         pin_in = rotr(pins, c.in_base)
         pull_thr = c.pull_thresh or 32
         push_thr = c.push_thresh or 32
@@ -151,9 +236,10 @@ class Engine:
             taken = {
                 0: True, 1: x == 0, 2: x != 0, 3: y == 0, 4: y != 0,
                 5: x != y, 6: x < y, 7: bool((pins >> c.jmp_pin) & 1),
-                8: self.osrc < pull_thr, 9: False, 10: False,
+                8: self.osrc < pull_thr, 9: bool(self.runhit), 10: bool(self.crcok()),
                 11: bool(self.timeout), 12: bool(self.late),
-                13: bool((flags >> c.flag_sel) & 1), 14: False, 15: bool(tx_empty),
+                13: bool((flags >> c.flag_sel) & 1), 14: bool(live_cells(0)[0]),
+                15: bool(tx_empty),
             }[cond]
             if cond == 2:
                 self.x = (x - 1) & M16
@@ -161,6 +247,8 @@ class Engine:
                 self.y = (y - 1) & M16
             if cond == 12:
                 self.late = 0
+            if cond == 9:
+                self.runhit = 0
             if taken:
                 jump = addr
 
@@ -175,7 +263,7 @@ class Engine:
             elif src == 2:
                 cnd = ((flags >> (idx & 7)) & 1) == pol
             elif src == 3:
-                cnd = 0 == pol
+                cnd = live_cells(0)[idx & 3] == pol
             elif src == 4:
                 cnd = (pprev == 0 and pbit == 1) if pol else (pprev == 1 and pbit == 0)
             elif src == 5:
@@ -196,10 +284,20 @@ class Engine:
 
         elif op == isa.OP["in_"]:
             src, n = a >> 8, ((a >> 3) & 31) or 32
-            if c.autopush and self.isrc + n >= push_thr and rx_full:
+            pipe = (a >> 2) & 1
+            if pipe and n != 1:
+                pipe_err = True
+            elif c.autopush and self.isrc + n >= push_thr and rx_full:
                 complete = False
             else:
-                v = [pin_in, x, y, 0, self.isr, self.osr, 0, 0][src] & nmask(n)
+                if src == 6:
+                    o = live_cells(pipe)
+                    lutv = o[0] | o[1] << 1 | o[2] << 2 | o[3] << 3
+                else:
+                    lutv = 0
+                v = [pin_in, x, y, 0, self.isr, self.osr, lutv, self.crc][src] & nmask(n)
+                if pipe:
+                    strobe, r, crc_feed_ok = 1, v & 1, (c.crc_feed >> 1) & 1
                 if c.in_right:
                     self.isr = ((self.isr >> n) | (v << (32 - n))) & M32 if n < 32 else v
                 else:
@@ -211,7 +309,10 @@ class Engine:
 
         elif op == isa.OP["out"]:
             dst, n = a >> 8, ((a >> 3) & 31) or 32
-            if c.autopull and self.osrc >= pull_thr and tx_empty:
+            pipe = (a >> 2) & 1
+            if pipe and n != 1:
+                pipe_err = True
+            elif c.autopull and self.osrc >= pull_thr and tx_empty:
                 complete = False
             else:
                 if c.autopull and self.osrc >= pull_thr:
@@ -224,6 +325,8 @@ class Engine:
                     v = self.osr >> (32 - n)
                     self.osr = (self.osr << n) & M32 if n < 32 else 0
                 self.osrc = min(32, self.osrc + n)
+                if pipe:
+                    strobe, r, tx, crc_feed_ok = 1, v & 1, v & 1, c.crc_feed & 1
                 if dst == 0:
                     self.odr = write_window(self.odr, c.out_base, c.out_count, v)
                 elif dst == 1:
@@ -338,11 +441,16 @@ class Engine:
                     d = sext(self.dl - (now + 1), 16)
                     if d < 0:
                         self.late = 1
+                        phase_toggle = 1
                     elif d > 0:
                         self.armed = 1
                         complete = False
+                    else:
+                        phase_toggle = 1
             elif ((now + 1) & M16) != self.dl:
                 complete = False
+            else:
+                phase_toggle = 1
 
         elif op == isa.OP["alu"]:
             aop, rsel, imm = a >> 8, (a >> 7) & 1, a & 127
@@ -355,11 +463,64 @@ class Engine:
                 self.x = res
 
         elif op == isa.OP["bit"]:
-            pass  # bit pipe arrives in v0.4
+            unit, ctl = (a >> 8) & 7, a & 255
+            if unit == 0:
+                if ctl & 1:
+                    self.crc = c.crc_init & self.crc_mask()
+                if ctl & 2:
+                    self.crc_en = 0
+                if ctl & 4:
+                    self.crc_en = 1
+            elif unit == 1:
+                if ctl & 1:
+                    self.run = 0
+                if ctl & 2:
+                    self.runhit = 0
+            elif unit == 2:
+                if ctl & 2:
+                    strobe, r = 1, live_cells(1)[0]
+                else:
+                    strobe, r, tx = 1, ctl & 1, ctl & 1
+            elif unit == 3:
+                self.force = ctl & 3
+            else:
+                self.err = self.halt = 1
+                complete = False
 
         else:
             self.err = self.halt = 1
             complete = False
+
+        if pipe_err:
+            self.err = self.halt = 1
+            complete = False
+            strobe = 0
+
+        # ---- bit pipe updates (cells use pre-tick state and this tick's tx/strobe)
+        if not complete:
+            strobe, phase_toggle = 0, 0
+            tx = pre['last']
+        _, f = self.cells(pins, tx, strobe, pre)
+        newq = pre['q']
+        for k in range(4):
+            if not ((c.cell_ce >> k) & 1) or strobe:
+                newq = (newq & ~(1 << k)) | (f[k] << k)
+        if strobe:
+            if c.run_n:
+                qual = (r == self.last) if c.run_mode >= 2 else (r == (c.run_mode & 1))
+                cnt = self.run + 1 if qual else (1 if c.run_mode >= 2 else 0)
+                if cnt == c.run_n:
+                    self.runhit, self.run = 1, 0
+                else:
+                    self.run = cnt & 15
+            if crc_feed_ok and self.crc_en:
+                w = c.crc_wm1 + 1
+                fb = ((self.crc >> (w - 1)) & 1) ^ r
+                self.crc = ((self.crc << 1) ^ (c.crc_poly if fb else 0)) & self.crc_mask()
+            self.last = r
+        self.q = newq
+        if phase_toggle:
+            self.phase ^= 1
 
         if side is not None:
             self.odr = write_window(self.odr, c.side_base, sb, side)

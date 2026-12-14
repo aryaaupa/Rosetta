@@ -62,6 +62,25 @@ misconfigured program fails loudly instead of running another engine's code.
 
 Reset value of every field is 0, except `OUT_RIGHT` = 1.
 
+### Bit-pipe configuration `0x1800 + 0x20·e`
+
+Behaviour: docs/SEMANTICS.md §7. Write-only.
+
+| Offset | Field |
+|---|---|
+| 0x00–0x01 | `CRC_POLY` |
+| 0x02–0x03 | `CRC_INIT` |
+| 0x04–0x05 | `CRC_RES` (value `jmp crcok` compares against) |
+| 0x06 | bits 3:0 `CRC_W − 1` (reset 15), bits 5:4 `CRC_FEED` (bit 0 `out`, bit 1 `in`) |
+| 0x07 | bits 3:0 `RUN_N` (0 = off), bits 5:4 `RUN_MODE` |
+| 0x08 + 4k | cell k truth table, bits 7:0 |
+| 0x09 + 4k | cell k truth table, bits 15:8 |
+| 0x0A + 4k | cell k input selects 0 (bits 3:0) and 1 (bits 7:4) |
+| 0x0B + 4k | cell k input selects 2 and 3 |
+| 0x18 | bits 3:0 `REG` (cell output is its flip-flop), bits 7:4 `CE` (flip-flop clocks only on strobes) |
+| 0x19 | override 0: bit 7 enable, bits 6:5 cell, bits 4:0 pin |
+| 0x1A | override 1 (wins over override 0 on the same pin) |
+
 ### Engine data and status `0x2000 + 0x10·e`
 
 | Offset | R/W | Meaning |

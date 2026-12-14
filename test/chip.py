@@ -21,6 +21,7 @@ SPI_HALF = 5              # HSCK = clk / 10
 
 FIFO_DEPTH = 2
 ENG_CFG = 0x1000
+ENG_BP = 0x1800
 ENG_DATA = 0x2000
 GLOBAL = 0x3000
 
@@ -106,6 +107,17 @@ class Chip:
                 prog.wrap_top, prog.origin, pin_mask & 0xFF, (pin_mask >> 8) & 0xFF,
                 (pin_mask >> 16) & 0x07]
         await self.write(ENG_CFG + 0x20 * engine, regs)
+
+    async def configure_pipe(self, engine, cfg: Config):
+        """Write the 27 bit-pipe bytes (docs/REGISTERS.md) from a model Config."""
+        regs = [cfg.crc_poly & 0xFF, cfg.crc_poly >> 8, cfg.crc_init & 0xFF, cfg.crc_init >> 8,
+                cfg.crc_res & 0xFF, cfg.crc_res >> 8, (cfg.crc_feed << 4) | cfg.crc_wm1,
+                (cfg.run_mode << 4) | cfg.run_n]
+        for k in range(4):
+            tt, sel = (cfg.cell_tt >> 16 * k) & 0xFFFF, (cfg.cell_sel >> 16 * k) & 0xFFFF
+            regs += [tt & 0xFF, tt >> 8, sel & 0xFF, sel >> 8]
+        regs += [(cfg.cell_ce << 4) | cfg.cell_reg, cfg.ovr0, cfg.ovr1]
+        await self.write(ENG_BP + 0x20 * engine, regs)
 
     async def start(self, mask):
         await self.write(GLOBAL + 1, [mask])                 # restart: PC <- START_PC

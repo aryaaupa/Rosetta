@@ -13,7 +13,7 @@ from rosetta.model import Config, EngineHarness
 
 CLK_PS = 20834  # 48 MHz (even number of ps for cocotb)
 CLK_NS = CLK_PS / 1000
-STATE = ["pc", "x", "y", "isr", "osr", "isrc", "osrc", "now", "dl", "dcnt"]
+STATE = ["pc", "x", "y", "isr", "osr", "isrc", "osrc", "now", "dl", "dcnt", "crc", "run", "q"]
 
 
 class Lockstep:
@@ -82,14 +82,15 @@ class Lockstep:
         d, e = self.dut, self.model.eng
         errs = []
         for k in STATE:
-            rtl, mod = int(getattr(d, "dbg_" + k).value), getattr(e, k)
+            rtl = int(getattr(d, "dbg_" + k).value)
+            mod = getattr(e, k)
             if rtl != mod:
                 errs.append(f"{k}: rtl={rtl:#x} model={mod:#x}")
-        st = int(d.dbg_status.value) & 0xC3
-        if st != (e.status(0, 0) & 0xC3):
+        st = int(d.dbg_status.value) & 0xCF
+        if st != (e.status(0, 0) & 0xCF):
             errs.append(f"status: rtl={st:#x} model={e.status(0, 0):#x}")
-        if int(d.pads_out.value) != e.odr & 0x7FFFF:
-            errs.append(f"pads_out: rtl={int(d.pads_out.value):#x} model={e.odr:#x}")
+        if int(d.pads_out.value) != e.pins_visible():
+            errs.append(f"pads_out: rtl={int(d.pads_out.value):#x} model={e.pins_visible():#x}")
         if int(d.pads_oe.value) != e.oer & 0x7FFFF:
             errs.append(f"pads_oe: rtl={int(d.pads_oe.value):#x} model={e.oer:#x}")
         if int(d.flags.value) != self.model.flags:

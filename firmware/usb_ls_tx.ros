@@ -1,0 +1,80 @@
+; USB low-speed packet transmitter. All USB-specific logic is configuration
+; of the generic bit pipe (see docs/USB.md / test/test_usb.py):
+;   cell 0  NRZI state      (flop, clocked on strobes): q' = tx ? q : !q
+;           q = 0 is J, so the line idles correctly straight out of reset
+;   cell 1  D+ =  nrzi & !FORCE0      (flop, every tick)
+;   cell 2  D- = !nrzi & !FORCE0      (flop, every tick)   FORCE0 = SE0
+;   overrides: cell 1 -> D+ pin, cell 2 -> D- pin
+;   CRC unit: poly 0x8005, init 0xFFFF, width 16, fed by `out ... pipe`
+;   run unit: six 1s -> RUNHIT (bit stuffing)
+; Config: OUT_RIGHT = 1 (LSB first), IN_RIGHT = 0, AUTOPULL = 1, PULL_THRESH = 32.
+; TX FIFO: word 0 = ticks per bit (>= 16). Then per packet a header word
+;   bits 7:0 PID, 15:8 data length n, bit 16 = append CRC16;
+;   followed by ceil(n/4) words holding the data bytes, little-endian
+;   (4 bytes per word keeps the host SPI link ahead of the 1.5 Mb/s line).
+; Needs 2 banks (about 60 words).
+.program usb_ls_tx
+        pull  block
+        out   x, 16            ; X = ticks per bit
+.wrap_target
+        pull  block            ; packet header (may wait for the host)
+        bit   crc, 2           ; CRC feed off for SYNC and PID
+        bit   run, 3           ; clear run count and RUNHIT
+        set   y, 6
+        tick  now+2            ; re-anchor: the wait below releases its successor at DL
+sync:   tick  wait             ; SYNC = 0000000 1
+        bit   strobe, 0
+        tick  dl+x
+        jmp   y--, sync
+        tick  wait
+        bit   strobe, 1
+        tick  dl+x
+        set   y, 7
+pid:    tick  wait             ; PID, 8 bits, LSB first
+        out   null, 1 pipe
+        tick  dl+x
+        jmp   y--, pid
+        out   y, 8             ; Y = data length n
+        mov   isr, osr         ; keep the CRC flag (now bit 0)
+        bit   crc, 5           ; CRC <- 0xFFFF, feed on
+        jmp   !y, crcflag
+        shl   y, 3
+        sub   y, 1             ; Y = 8n - 1 bits to send
+        pull  block            ; first data word; later words autopull
+dbit:   tick  wait
+        out   null, 1 pipe
+        tick  dl+x
+        jmp   run, dstuff
+dnext:  jmp   y--, dbit
+crcflag: mov  osr, isr
+        out   y, 1
+        jmp   !y, eop
+        bit   crc, 2           ; stop feeding: the CRC bits themselves are not CRC'd
+        in    crc, 16
+        mov   isr, !isr        ; USB sends the complemented remainder,
+        mov   osr, ::isr       ; MSB first
+        out   null, 16
+        set   y, 15
+cbit:   tick  wait
+        out   null, 1 pipe
+        tick  dl+x
+        jmp   run, cstuff
+cnext:  jmp   y--, cbit
+eop:    tick  wait
+        bit   force, 1         ; SE0 for two bit times
+        jmp   lut, mkj         ; NRZI state is K: make it J (hidden under SE0)
+isj:    tick  dl+x
+        tick  dl+x, wait
+        bit   force, 0         ; J for one bit time, then idle
+        tick  dl+x, wait
+.wrap
+dstuff: tick  wait             ; stuffed 0 after six 1s (not CRC'd)
+        bit   strobe, 0
+        tick  dl+x
+        jmp   dnext
+mkj:    bit   strobe, 0
+        jmp   isj
+cstuff: tick  wait
+        bit   strobe, 0
+        tick  dl+x
+        jmp   cnext

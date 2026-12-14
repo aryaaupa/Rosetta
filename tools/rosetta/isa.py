@@ -31,7 +31,7 @@ FLAG_MODE = {"set": 0, "clr": 1, "setwait": 2, "waitclr": 3}
 ALU_OP = {"add": 0, "and": 1, "or": 2, "xor": 3, "shl": 4, "shr": 5,
           "addr": 6, "subr": 7}
 
-BIT_UNIT = {"crc": 0, "run": 1, "lut": 2, "force": 3}
+BIT_UNIT = {"crc": 0, "run": 1, "strobe": 2, "force": 3}
 
 # Status register bit positions
 ST_TIMEOUT, ST_LATE, ST_RUNHIT, ST_CRCOK, ST_TXEMPTY, ST_RXFULL, ST_ERR, ST_HALT = range(8)
