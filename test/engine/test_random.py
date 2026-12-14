@@ -58,7 +58,7 @@ def random_config(rng):
         crc_poly=rng.getrandbits(16), crc_init=rng.getrandbits(16), crc_res=rng.getrandbits(16),
         crc_wm1=rng.randrange(16), crc_feed=rng.randrange(4),
         run_n=rng.choice([0, rng.randrange(16)]), run_mode=rng.randrange(4),
-        cell_tt=rng.getrandbits(64), cell_sel=rng.getrandbits(64),
+        cell_tt=rng.getrandbits(32), cell_sel=rng.getrandbits(36),
         cell_reg=rng.getrandbits(4), cell_ce=rng.getrandbits(4),
         ovr0=rng.getrandbits(8), ovr1=rng.getrandbits(8))
 

@@ -128,7 +128,7 @@ One per engine. Configuration (host registers, docs/REGISTERS.md):
 `CRC_POLY`, `CRC_INIT`, `CRC_RES` (16 bits each), `CRC_W` (width 1–16),
 `CRC_FEED` (bit 0: feed bits from `out`, bit 1: feed bits from `in`),
 `RUN_N` (0 = unit off, else 1–15), `RUN_MODE` (0: count 0s, 1: count 1s,
-2 or 3: count equal neighbours), four LUT cells (`TT` 16 bits, four 4-bit
+2 or 3: count equal neighbours), four LUT cells (`TT` 8 bits, three 3-bit
 input selects, `REG`, `CE`), two pin overrides (`OVR`: enable, cell, pin).
 
 State: `CRC` (16), `CRC_EN`, `RUN` count (4), `RUNHIT`, `LAST` (last
@@ -170,24 +170,27 @@ Units 4–7: `ERR`, `HALT`.
 
 `PHASE` toggles whenever a `tick … wait` completes.
 
-### 7.3 LUT cells
+### 7.3 LUT cells (v0.6: LUT3, 8 sources)
 
-Cell `k` output `o_k = REG_k ? Q_k : f_k`, where `f_k = TT_k[{s3,s2,s1,s0}]`
-and each `s` is source `SEL` from this table:
+Cell `k` output `o_k = REG_k ? Q_k : f_k`, where `f_k = TT_k[{s2,s1,s0}]`
+(8-bit truth table) and each `s` is the source picked by its 3-bit `SEL`:
 
 | Sel | Source |
 |---|---|
 | 0 | **tx bit**: `v[0]` of a completing `out … pipe`, `c[0]` of a completing constant `bit strobe`; otherwise `LAST` |
 | 1 | `LAST` |
-| 2 | strobe (1 on strobe ticks) |
-| 3 | `PHASE` |
-| 4–7 | cell `j = sel − 4`: `o_j` if `j < k`, else `Q_j` (no combinational loops) |
-| 8–11 | pin `IN_BASE + 0…3` (synchronised) |
-| 12 | `CRC[W−1]` |
-| 13 | `RUNHIT` |
-| 14–15 | `FORCE[0]`, `FORCE[1]` |
+| 2 | `PHASE` |
+| 3 | pin `IN_BASE` (synchronised) |
+| 4 | cell 0: `o_0` if `k > 0`, else `Q_0` |
+| 5 | cell 1: `o_1` if `k > 1`, else `Q_1` |
+| 6 | `FORCE[0]` |
+| 7 | `FORCE[1]` |
 
 `Q_k ← f_k` on every executed tick if `CE_k = 0`, or only on strobe ticks if
 `CE_k = 1` ("executed tick" = not halted and not in a delay). Pin overrides
-replace the engine's output data for pin `OVR.pin` with `o_{OVR.cell}`
+replace the engine's output data for pin `OVR.pin` with `Q_{OVR.cell}`
 (override 1 wins over override 0 on the same pin); `ODR` itself is unchanged.
+
+v0.5 had LUT4 cells over 16 sources. Layout runs showed the selectors were
+the bulk of the pipe's area and routing congestion, and no protocol used the
+extra sources, so v0.6 narrows them.

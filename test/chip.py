@@ -109,13 +109,14 @@ class Chip:
         await self.write(ENG_CFG + 0x20 * engine, regs)
 
     async def configure_pipe(self, engine, cfg: Config):
-        """Write the 27 bit-pipe bytes (docs/REGISTERS.md) from a model Config."""
+        """Write the 23 bit-pipe bytes (docs/REGISTERS.md) from a model Config."""
         regs = [cfg.crc_poly & 0xFF, cfg.crc_poly >> 8, cfg.crc_init & 0xFF, cfg.crc_init >> 8,
                 cfg.crc_res & 0xFF, cfg.crc_res >> 8, (cfg.crc_feed << 4) | cfg.crc_wm1,
                 (cfg.run_mode << 4) | cfg.run_n]
+        regs += [(cfg.cell_tt >> 8 * k) & 0xFF for k in range(4)]
         for k in range(4):
-            tt, sel = (cfg.cell_tt >> 16 * k) & 0xFFFF, (cfg.cell_sel >> 16 * k) & 0xFFFF
-            regs += [tt & 0xFF, tt >> 8, sel & 0xFF, sel >> 8]
+            sel = (cfg.cell_sel >> 9 * k) & 0x1FF
+            regs += [sel & 0x3F, sel >> 6]
         regs += [(cfg.cell_ce << 4) | cfg.cell_reg, cfg.ovr0, cfg.ovr1]
         await self.write(ENG_BP + 0x20 * engine, regs)
 

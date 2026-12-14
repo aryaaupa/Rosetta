@@ -44,8 +44,8 @@ module rosetta_engine (
     input  wire [1:0]  cfg_crc_feed,
     input  wire [3:0]  cfg_run_n,
     input  wire [1:0]  cfg_run_mode,
-    input  wire [63:0] cfg_cell_tt,
-    input  wire [63:0] cfg_cell_sel,
+    input  wire [31:0] cfg_cell_tt,     // LUT3 truth tables, cell k at 8k
+    input  wire [35:0] cfg_cell_sel,    // cell k input j select at 9k+3j
     input  wire [3:0]  cfg_cell_reg,
     input  wire [3:0]  cfg_cell_ce,
     input  wire [7:0]  cfg_ovr0,
@@ -254,19 +254,15 @@ module rosetta_engine (
   wire [15:0] crc_mask = 16'hFFFF >> (4'd15 - cfg_crc_wm1);
   assign crcok_w = ((crc ^ cfg_crc_res) & crc_mask) == 16'd0;
   wire        crc_msb = crc[cfg_crc_wm1];
-  wire [3:0]  bp_pins = {pins_in[cfg_in_base + 5'd3], pins_in[cfg_in_base + 5'd2],
-                         pins_in[cfg_in_base + 5'd1], pins_in[cfg_in_base]};
+  wire        bp_pin  = pins_in[cfg_in_base];
 
-  // source bus for cell k: cells j < k are seen combinationally, j >= k as flops
+  // 8-source bus (SEMANTICS.md 7.3); c0/c1 = cells 0/1 as this cell may see them
   function src_bit;
-    input [3:0] sel; input [3:0] cv;
-    input tx, lst, stb, ph, cm, rh; input [3:0] pn; input [1:0] fr;
+    input [2:0] sel; input tx, lst, ph, pn, c0, c1; input [1:0] fr;
     begin
       case (sel)
-        4'd0: src_bit = tx;   4'd1: src_bit = lst;  4'd2: src_bit = stb;  4'd3: src_bit = ph;
-        4'd4: src_bit = cv[0]; 4'd5: src_bit = cv[1]; 4'd6: src_bit = cv[2]; 4'd7: src_bit = cv[3];
-        4'd8: src_bit = pn[0]; 4'd9: src_bit = pn[1]; 4'd10: src_bit = pn[2]; 4'd11: src_bit = pn[3];
-        4'd12: src_bit = cm;  4'd13: src_bit = rh;  4'd14: src_bit = fr[0]; default: src_bit = fr[1];
+        3'd0: src_bit = tx;  3'd1: src_bit = lst; 3'd2: src_bit = ph;    3'd3: src_bit = pn;
+        3'd4: src_bit = c0;  3'd5: src_bit = c1;  3'd6: src_bit = fr[0]; default: src_bit = fr[1];
       endcase
     end
   endfunction
@@ -275,23 +271,16 @@ module rosetta_engine (
   genvar ck;
   generate
     for (ck = 0; ck < 4; ck = ck + 1) begin : g_cell
-      // cells below k are seen combinationally, k and above only as flops.
-      // Built per bit at elaboration time so no loop exists even structurally.
-      wire [3:0] cv;
-      genvar cj;
-      for (cj = 0; cj < 4; cj = cj + 1) begin : g_cv
-        if (cj < ck) begin : g_comb
-          assign cv[cj] = cell_o[cj];
-        end else begin : g_flop
-          assign cv[cj] = q[cj];
-        end
-      end
-      wire [15:0] sel = cfg_cell_sel[16*ck +: 16];
-      wire [3:0] idx  = {src_bit(sel[15:12], cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
-                         src_bit(sel[11:8],  cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
-                         src_bit(sel[7:4],   cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r),
-                         src_bit(sel[3:0],   cv, tx_eff, last, strobe, phase, crc_msb, runhit, bp_pins, force_r)};
-      assign cell_f[ck] = cfg_cell_tt[16*ck + idx];
+      // cells below k are seen combinationally, k and above only as flops;
+      // chosen at elaboration time so no loop exists even structurally
+      wire c0v, c1v;
+      if (ck > 0) begin : g_c0c assign c0v = cell_o[0]; end else begin : g_c0f assign c0v = q[0]; end
+      if (ck > 1) begin : g_c1c assign c1v = cell_o[1]; end else begin : g_c1f assign c1v = q[1]; end
+      wire [8:0] sel = cfg_cell_sel[9*ck +: 9];
+      wire [2:0] idx = {src_bit(sel[8:6], tx_eff, last, phase, bp_pin, c0v, c1v, force_r),
+                        src_bit(sel[5:3], tx_eff, last, phase, bp_pin, c0v, c1v, force_r),
+                        src_bit(sel[2:0], tx_eff, last, phase, bp_pin, c0v, c1v, force_r)};
+      assign cell_f[ck] = cfg_cell_tt[8*ck + idx];
       assign cell_o[ck] = cfg_cell_reg[ck] ? q[ck] : cell_f[ck];
     end
   endgenerate

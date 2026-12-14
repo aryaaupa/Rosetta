@@ -21,26 +21,26 @@ TICKS_PER_BIT = 32            # 1.5 Mb/s at 48 MHz
 
 
 def lut(fn):
-    """16-bit truth table from fn(s0, s1, s2, s3)."""
-    return sum(fn(i & 1, (i >> 1) & 1, (i >> 2) & 1, (i >> 3) & 1) << i for i in range(16))
+    """8-bit LUT3 truth table from fn(s0, s1, s2)."""
+    return sum(fn(i & 1, (i >> 1) & 1, (i >> 2) & 1) << i for i in range(8))
 
 
 def sels(*s):
-    return sum(v << (4 * j) for j, v in enumerate(s))
+    return sum(v << (3 * j) for j, v in enumerate(s))
 
 
 def bitpipe_usb_ls():
-    TX, CELL0, FORCE0 = 0, 4, 14
-    tt = [lut(lambda tx, q, _a, _b: q if tx else 1 - q),        # cell 0: NRZI state (0 = J)
-          lut(lambda n, se0, _a, _b: int(n and not se0)),        # cell 1: D+ (high in K)
-          lut(lambda n, se0, _a, _b: int(not n and not se0)),    # cell 2: D- (high in J)
+    TX, CELL0, FORCE0 = 0, 4, 6
+    tt = [lut(lambda tx, q, _a: q if tx else 1 - q),        # cell 0: NRZI state (0 = J)
+          lut(lambda n, se0, _a: int(n and not se0)),        # cell 1: D+ (high in K)
+          lut(lambda n, se0, _a: int(not n and not se0)),    # cell 2: D- (high in J)
           0]
-    sel = [sels(TX, CELL0, 0, 0), sels(CELL0, FORCE0, 0, 0), sels(CELL0, FORCE0, 0, 0), 0]
+    sel = [sels(TX, CELL0, 0), sels(CELL0, FORCE0, 0), sels(CELL0, FORCE0, 0), 0]
     return dict(
         crc_poly=0x8005, crc_init=0xFFFF, crc_wm1=15, crc_feed=1,
         run_n=6, run_mode=1,
-        cell_tt=sum(t << (16 * k) for k, t in enumerate(tt)),
-        cell_sel=sum(v << (16 * k) for k, v in enumerate(sel)),
+        cell_tt=sum(t << (8 * k) for k, t in enumerate(tt)),
+        cell_sel=sum(v << (9 * k) for k, v in enumerate(sel)),
         cell_reg=0b0111, cell_ce=0b0001,
         ovr0=0x80 | (1 << 5) | DP, ovr1=0x80 | (2 << 5) | DM)
 

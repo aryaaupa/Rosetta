@@ -148,12 +148,15 @@ module tt_um_aryaaupa_rosetta #(
         reg [6:0]  wrap_bottom, wrap_top, start_pc;
         reg [18:0] pin_mask;
         reg [23:0] tx_stage;
-        // bit-pipe configuration: 27 bytes, see docs/REGISTERS.md
-        reg [215:0] bp;
+        // bit-pipe configuration: 23 bytes, see docs/REGISTERS.md
+        reg [183:0] bp;
         wire sel_bp = wr_bpcfg && bus_waddr[7:5] == e;
-        always @(posedge clk) begin
-          if (!rstn) bp <= {{(216-56){1'b0}}, 8'h0F, 48'd0};   // CRC width 16 by default
-          else if (sel_bp && bus_waddr[4:0] < 5'd27) bp[8*bus_waddr[4:0] +: 8] <= bus_wdata;
+        genvar bb;
+        for (bb = 0; bb < 23; bb = bb + 1) begin : g_bpbyte     // one enable per byte
+          always @(posedge clk) begin
+            if (!rstn) bp[8*bb +: 8] <= (bb == 6) ? 8'h0F : 8'h00;  // CRC width 16 by default
+            else if (sel_bp && bus_waddr[4:0] == bb) bp[8*bb +: 8] <= bus_wdata;
+          end
         end
         wire sel_cfg  = wr_ecfg  && bus_waddr[7:5] == e;
         wire sel_data = wr_edata && bus_waddr[7:4] == e;
@@ -230,11 +233,12 @@ module tt_um_aryaaupa_rosetta #(
           .cfg_crc_poly(bp[15:0]), .cfg_crc_init(bp[31:16]), .cfg_crc_res(bp[47:32]),
           .cfg_crc_wm1(bp[51:48]), .cfg_crc_feed(bp[53:52]),
           .cfg_run_n(bp[59:56]), .cfg_run_mode(bp[61:60]),
-          // cell k: truth table at byte 0x08+4k (bits 64+32k..), selects at the next 2 bytes
-          .cfg_cell_tt({bp[175:160], bp[143:128], bp[111:96], bp[79:64]}),
-          .cfg_cell_sel({bp[191:176], bp[159:144], bp[127:112], bp[95:80]}),
-          .cfg_cell_reg(bp[195:192]), .cfg_cell_ce(bp[199:196]),
-          .cfg_ovr0(bp[207:200]), .cfg_ovr1(bp[215:208]),
+          // bytes 0x08-0x0B: cell truth tables; 0x0C+2k: {sel1,sel0}, 0x0D+2k: sel2
+          .cfg_cell_tt(bp[95:64]),
+          .cfg_cell_sel({bp[154:152], bp[149:144], bp[138:136], bp[133:128],   // cells 3, 2
+                         bp[122:120], bp[117:112], bp[106:104], bp[101:96]}),  // cells 1, 0
+          .cfg_cell_reg(bp[163:160]), .cfg_cell_ce(bp[167:164]),
+          .cfg_ovr0(bp[175:168]), .cfg_ovr1(bp[183:176]),
           .imem_addr(e_pc[e]), .imem_data(e_instr[e]),
           .pins_in({13'd0, pin_s2}), .pins_out(e_pins_out[e]), .pins_oe(e_pins_oe[e]),
           .flags(flags), .flag_set(e_fset[e]), .flag_clr(e_fclr[e]),

@@ -20,7 +20,7 @@ TICKS_PER_BIT = 48            # 1 Mbit/s at 48 MHz
 def bitpipe_can():
     return dict(crc_poly=0x4599, crc_init=0, crc_wm1=14, crc_feed=1,
                 run_n=5, run_mode=2,
-                cell_tt=0xAAAA, cell_sel=0x1,    # cell 0 = LAST (combinational)
+                cell_tt=0xAA, cell_sel=0x1,      # cell 0 = LAST (LUT3 identity of input 0, combinational)
                 cell_reg=0, cell_ce=0)
 
 

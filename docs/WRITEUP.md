@@ -63,9 +63,11 @@ per-engine pipe:
 - **Run-length unit:** counts 0s, 1s or equal neighbours up to 15 and raises
   `RUNHIT` (`jmp run`). This is bit stuffing for USB (six 1s), CAN (five equal
   bits) and HDLC.
-- **Four LUT4 cells:** each input selects one of 16 signals (the bit being
-  sent, the last bit, a strobe, a phase that toggles on every deadline,
-  other cells, four pins, CRC MSB, `RUNHIT`, two firmware-set "force" bits).
+- **Four LUT3 cells:** each of three inputs selects one of 8 signals (the bit
+  being sent, the last bit, a phase that toggles on every deadline, a pin,
+  cells 0–1, two firmware-set "force" bits). An earlier LUT4 / 16-source
+  version cost 36% more area than the core it served; selectors dominated
+  and no protocol used the extra sources, so they were cut.
   Cells may have a flip-flop, clocked every tick or only on strobes, and two
   pin overrides route cell flip-flops straight to pins. Cells only see lower
   cells combinationally, so no configuration can create a loop.
@@ -136,7 +138,9 @@ emulated devices; each has an **independent** decoder as oracle.
 | 3 engines, 2-word FIFOs | ~52% utilisation; DRC, LVS, antenna clean |
 | Timing (STA, max frequency) | 33.9 MHz slow (1.08 V, 125 °C), 54.2 MHz typical (1.2 V, 25 °C), 84.5 MHz fast |
 | Sign-off | 33 MHz worst case; 48 MHz expected at room temperature, not guaranteed |
-| With bit pipe | (pending) |
+| Bit pipe, first version | 0.80 mm² synthesised (~66% start-of-placement); config writes via a variable part-select alone cost ~2,000 gates |
+| Main build at 70% density | detailed routing started with 41,864 violations and took 4 h; with DRC the run hit GitHub's 6 h limit |
+| Bit pipe v0.6 (LUT3, byte-enable config) + 60% density | (pending) |
 
 Firmware is written in ticks, so it runs at any clock with recalculated
 divisors; USB low-speed needs 22 ticks per bit at 33 MHz.

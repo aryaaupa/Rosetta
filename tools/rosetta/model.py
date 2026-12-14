@@ -73,8 +73,8 @@ class Config:
     crc_feed: int = 0        # bit 0: out strobes, bit 1: in strobes
     run_n: int = 0
     run_mode: int = 0
-    cell_tt: int = 0         # cell k truth table at bits 16k+15..16k
-    cell_sel: int = 0        # cell k input j select at bits 16k+4j+3..16k+4j
+    cell_tt: int = 0         # cell k truth table (LUT3) at bits 8k+7..8k
+    cell_sel: int = 0        # cell k input j select at bits 9k+3j+2..9k+3j
     cell_reg: int = 0        # bit k: cell k output is its flip-flop
     cell_ce: int = 0         # bit k: cell k flip-flop clocks only on strobes
     ovr0: int = 0            # [7] enable, [6:5] cell, [4:0] pin
@@ -135,29 +135,23 @@ class Engine:
         o, f = [0] * 4, [0] * 4
         for k in range(4):
             idx = 0
-            for j in range(4):
-                sel = (c.cell_sel >> (16 * k + 4 * j)) & 15
+            for j in range(3):
+                sel = (c.cell_sel >> (9 * k + 3 * j)) & 7
                 if sel == 0:
                     v = tx
                 elif sel == 1:
                     v = st['last']
                 elif sel == 2:
-                    v = strobe
-                elif sel == 3:
                     v = st['phase']
-                elif sel < 8:
+                elif sel == 3:
+                    v = (pins >> (c.in_base & 31)) & 1
+                elif sel in (4, 5):
                     jj = sel - 4
                     v = o[jj] if jj < k else (st['q'] >> jj) & 1
-                elif sel < 12:
-                    v = (pins >> ((c.in_base + sel - 8) & 31)) & 1
-                elif sel == 12:
-                    v = (st['crc'] >> c.crc_wm1) & 1
-                elif sel == 13:
-                    v = st['runhit']
                 else:
-                    v = (st['force'] >> (sel - 14)) & 1
+                    v = (st['force'] >> (sel - 6)) & 1
                 idx |= v << j
-            f[k] = (c.cell_tt >> (16 * k + idx)) & 1
+            f[k] = (c.cell_tt >> (8 * k + idx)) & 1
             o[k] = (st['q'] >> k) & 1 if (c.cell_reg >> k) & 1 else f[k]
         return o, f
 
