@@ -3,8 +3,8 @@
 *Arya Upadhyay — Jane Street × Tiny Tapeout protocol emulator ASIC competition.
 IHP 130 nm SG13CMOS5L, 8x4 tiles.*
 
-> Status: draft. Numbers marked **(pending)** come from layout runs still in
-> progress and will be filled in from their logs.
+> Every number here comes from a test or a layout log in this repository.
+> RTL frozen at git tag `rtl-freeze`.
 
 ## 1. The idea in one paragraph
 
@@ -94,7 +94,10 @@ emulated devices; each has an **independent** decoder as oracle.
 | I2C master: ACK/NACK, repeated START, clock stretching | `i2c_master.ros` | emulated slave; sigrok `i2c` |
 | USB low-speed TX: DATA0 with stuffing + CRC16, ACK | `usb_ls_tx.ros` | sigrok `usb_signalling` + `usb_packet` (checks CRC16) |
 | CAN 2.0A TX: stuffing + CRC-15 | `can_tx.ros` | independent CAN encoder (bit-exact); sigrok `can` |
-| Added after RTL freeze | (pending) | (pending) |
+| **Added after the RTL freeze** (firmware + tests only): | | |
+| WS2812 / NeoPixel, 800 kHz | `ws2812.ros` | pulse widths exact to the clock; sigrok `rgb_led_ws281x` |
+| 1-Wire master: reset/presence, READ ROM | `onewire.ros` | emulated device returns a ROM with CRC-8; sigrok `onewire_network` |
+| JTAG master: IDCODE through the TAP state machine | `jtag.ros` | emulated IEEE 1149.1 TAP; sigrok `jtag` |
 
 ## 4. Verification
 
@@ -118,8 +121,8 @@ emulated devices; each has an **independent** decoder as oracle.
    that an armed `tick … wait` never releases before its deadline. Three
    planted bugs (one per class) each make the proof fail, so the properties
    are not vacuous. `test/formal/`.
-6. **Gate-level:** the chip-level tests use only top-level pins so the same
-   tests run on the hardened netlist in CI. (pending)
+6. **Gate-level:** the chip-level tests use only top-level pins, so the same
+   tests run on the hardened netlist in CI; they pass on the frozen layout.
 
 ### What the verification caught
 
@@ -144,14 +147,25 @@ emulated devices; each has an **independent** decoder as oracle.
 | Per-instruction area ablation | no single culprit; shared one adder, one source mux and the shifters across instructions |
 | 3 engines, 2-word FIFOs | ~52% utilisation; DRC, LVS, antenna clean |
 | Timing (STA, max frequency) | 33.9 MHz slow (1.08 V, 125 °C), 54.2 MHz typical (1.2 V, 25 °C), 84.5 MHz fast |
-| Sign-off | 33 MHz worst case; 48 MHz expected at room temperature, not guaranteed |
+| Sign-off | 33 MHz worst case; 48 MHz expected at room temperature (typical corner 61.9 MHz) |
 | Bit pipe, first version | 0.80 mm² synthesised (~66% start-of-placement); config writes via a variable part-select alone cost ~2,000 gates |
 | Main build at 70% density | detailed routing started with 41,864 violations and took 4 h; with DRC the run hit GitHub's 6 h limit |
 | Bit pipe v0.6 on 3 engines, 60% density | 60.8% utilisation after resizing; detailed routing failed (DRT-0218, congested global route) |
-| 2 engines with bit pipes | 21.4k gates (3 engines with pipes: 31.5k); layout (pending) |
+| **2 engines with bit pipes (frozen)** | 21.4k gates; 41.4% utilisation; detailed routing converged to 0 violations; DRC, LVS, antenna pass; gate-level tests pass; whole flow 2 h 17 min |
+| Timing, frozen design (post-route STA) | 39.1 MHz slow (1.08 V, 125 °C), 61.9 MHz typical, 94.7 MHz fast; no setup or hold violations at the 33 MHz sign-off |
 
 Firmware is written in ticks, so it runs at any clock with recalculated
 divisors; USB low-speed needs 22 ticks per bit at 33 MHz.
+
+### Proving flexibility with git
+
+The RTL is frozen at tag `rtl-freeze`. Every protocol in the "added after the
+RTL freeze" rows was written afterwards; this command shows that no RTL file
+changed since the tag:
+
+```
+git diff --stat rtl-freeze -- src/
+```
 
 ## 6. Limitations
 

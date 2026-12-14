@@ -44,36 +44,20 @@ test/engine engine tests: lockstep, sigrok, mutation (make -C test/engine)
 docs/       ISA.md (instruction set), PLAN.md (schedule), info.md (datasheet page)
 ```
 
-## Status (week 2)
+## Status: RTL frozen, layout clean
 
-- Chip top level: host SPI port, register map (docs/REGISTERS.md), 2 engines with bit pipes,
-  banked instruction memory with ownership faults, pin mux, open-drain I/O
-- Firmware verified on the full chip:
-  - UART TX on all engines at once, decoded by sigrok at different rates
-  - UART RX with driven frames (±2% baud error, framing errors dropped)
-  - SPI master mode 0, checked by an emulated slave and sigrok in both directions
-  - I2C start/stop, ACK/NACK and clock stretching, checked by an emulated slave and sigrok
-- Engine verification: lockstep with the golden model (200 random programs ×
-  1,000 cycles), directed edge timing and cycle-exact UART TX including 12 Mbaud
-- Mutation testing: 11/11 planted bugs caught after a passing unmodified baseline;
-  fresh XML and executed assertions are required, and tool failures abort scoring
-- Pure-Python assembler and mutation-runner regressions:
-  `PYTHONPATH=tools python -m pytest test/unit -q`
-- Area: the first layout run with 4 engines did not fit (1.105 mm² of cells);
-  then 3 engines; with the bit pipe, 2 engines (routing failed at 60.8%).
+- RTL frozen at tag `rtl-freeze`: 2 engines with bit pipes, 8x4 tiles,
+  41.4% utilisation, DRC / LVS / antenna clean, gate-level tests pass.
+  Timing: 39.1 MHz worst corner, 61.9 MHz typical (signed off at 33 MHz).
+- Protocols, each checked by an independent decoder: UART TX/RX, SPI, I2C,
+  USB low-speed TX, CAN TX; after the freeze, firmware only: WS2812, 1-Wire,
+  JTAG.
+- Verification: normative semantics, lockstep golden model, constrained random,
+  16/16 planted RTL bugs caught, formal k-induction proof of engine safety
+  properties, sigrok oracles, gate-level simulation.
 
-Bugs and constraints found by verification:
-
-| Found by | Bug |
-|---|---|
-| random lockstep | RTL counter overflow: 32 + 32 wrapped to 0 |
-| random lockstep | model applied a FIFO push after a same-cycle pop |
-| mutation testing | test hole: edge polarity was never checked |
-| emulated I2C slave | firmware enabled the drivers before setting SDA high, a false START |
-| layout flow | 4 engines did not fit the 8x4 area; reduced to 3, new layout pending |
-| assembler regression | invalid origins, misplaced layout directives and ignored operands produced invalid programs |
-| mutation-runner regression | missing simulator was falsely reported as 11/11 mutants caught |
-| root-directory invocation | make -C resolved sources relative to the caller instead of the test directory |
+Read [docs/WRITEUP.md](docs/WRITEUP.md) for the full story, including every
+bug the verification found.
 
 ## Use of AI tools
 
