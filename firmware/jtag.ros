@@ -1,0 +1,21 @@
+; JTAG master: clocks N cycles of (TMS, TDI) and captures TDO.
+; Pins: OUT window = TDI (base) and TMS (base+1), 2 pins; side-set = TCK;
+; IN_BASE = TDO. Config: OUT_RIGHT = 1, IN_RIGHT = 1, AUTOPULL = 1
+; (threshold 32), AUTOPUSH = 1, PUSH_THRESH = 16.
+; TX FIFO: one word N (TCK cycles), then ceil(N/16) words of 2-bit
+; {TMS, TDI} pairs, first cycle in bits 1:0.
+; RX FIFO: TDO bits, 16 per word in bits 31:16, first bit in bit 16; then a
+; final word with the remaining N mod 16 bits at the top (possibly none).
+; TCK period = 6 engine ticks; set DIV for the target speed.
+.program jtag
+.side_set 1
+.wrap_target
+        pull  block         side 0
+        out   y, 32         side 0     ; Y = N
+        sub   y, 1          side 0
+        pull  block         side 0     ; first pair word (later words autopull)
+bit:    out   pins, 2       side 0 [2] ; TMS/TDI change while TCK is low
+        in    pins, 1       side 1 [1] ; TCK rises; TDO sampled on the same tick
+        jmp   y--, bit      side 1
+        push  block         side 0     ; flush the partial TDO word
+.wrap

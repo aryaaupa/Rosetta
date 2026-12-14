@@ -156,3 +156,89 @@ async def test_onewire_read_rom(dut):
         dut._log.info("sigrok onewire: " + " | ".join(ann))
         assert any("Read ROM" in a for a in ann), f"sigrok: {ann}"
         assert any(f"{int.from_bytes(bytes(rom), 'little'):016x}" in a.lower() for a in ann), f"sigrok: {ann}"
+
+
+# ------------------------------------------------------------------ JTAG
+TAP_NEXT = {  # IEEE 1149.1 TAP controller: state -> (next if TMS=0, next if TMS=1)
+    "TLR": ("RTI", "TLR"), "RTI": ("RTI", "SELDR"), "SELDR": ("CAPDR", "SELIR"),
+    "CAPDR": ("SHDR", "EX1DR"), "SHDR": ("SHDR", "EX1DR"), "EX1DR": ("PADR", "UPDR"),
+    "PADR": ("PADR", "EX2DR"), "EX2DR": ("SHDR", "UPDR"), "UPDR": ("RTI", "SELDR"),
+    "SELIR": ("CAPIR", "TLR"), "CAPIR": ("SHIR", "EX1IR"), "SHIR": ("SHIR", "EX1IR"),
+    "EX1IR": ("PAIR", "UPIR"), "PAIR": ("PAIR", "EX2IR"), "EX2IR": ("SHIR", "UPIR"),
+    "UPIR": ("RTI", "SELDR"),
+}
+
+
+class TapSlave:
+    """Emulated JTAG TAP with a 4-bit IR; IDCODE (0b0001) is selected after reset."""
+
+    def __init__(self, idcode):
+        self.idcode, self.state, self.ir, self.dr, self.tdo = idcode, "TLR", 1, 0, 0
+        self.prev_tck = 0
+        self.states = []
+
+    def step(self, tck, tms, tdi):
+        if tck and not self.prev_tck:                       # rising edge: shift, then move
+            if self.state == "CAPDR":
+                self.dr = self.idcode if self.ir == 1 else 0
+            elif self.state == "SHDR":
+                self.dr = (self.dr >> 1) | (tdi << 31)
+            elif self.state == "UPIR":
+                pass
+            nxt = TAP_NEXT[self.state][tms]
+            if nxt == "TLR":
+                self.ir = 1
+            self.state = nxt
+            self.states.append(nxt)
+        if not tck and self.prev_tck and self.state == "SHDR":   # falling edge: TDO update
+            self.tdo = self.dr & 1
+        self.prev_tck = tck
+        return self.tdo
+
+
+@cocotb.test()
+async def test_jtag_idcode(dut):
+    TDI, TMS, TCK, TDO = 13, 14, 15, 8
+    idcode = 0x4BA00477                                  # an ARM-style IDCODE (bit 0 = 1)
+    chip = Chip(dut)
+    await chip.reset()
+    prog = await chip.load(0, fw("jtag.ros"))
+    await chip.configure(0, prog, Config(out_base=TDI, out_count=2, side_base=TCK, in_base=TDO,
+                                         out_right=1, in_right=1, autopull=1, pull_thresh=0,
+                                         autopush=1, push_thresh=16, div=3),
+                         pin_mask=(1 << TDI) | (1 << TMS) | (1 << TCK))
+    tms = [1] * 5 + [0, 1, 0, 0] + [0] * 31 + [1, 1, 0]   # reset, RTI, SelDR, CapDR, ShDR x32, Upd, RTI
+    n = len(tms)
+    pairs = [(t << 1) for t in tms] + [0] * (-n % 16)
+    words = [n] + [sum(p << (2 * i) for i, p in enumerate(pairs[j:j + 16])) for j in range(0, len(pairs), 16)]
+    tap = TapSlave(idcode)
+    trace = {"TCK": [], "TMS": [], "TDI": [], "TDO": []}
+
+    async def bus():
+        while True:
+            await FallingEdge(dut.clk)
+            uo = int(dut.uo_out.value)
+            tck, tms_, tdi = (uo >> (TCK - 11)) & 1, (uo >> (TMS - 11)) & 1, (uo >> (TDI - 11)) & 1
+            tdo = tap.step(tck, tms_, tdi)
+            chip.set_inputs(0b11110 | tdo)
+            for k, v in (("TCK", tck), ("TMS", tms_), ("TDI", tdi), ("TDO", tdo)):
+                trace[k].append(v)
+
+    task = cocotb.start_soon(bus())
+    await chip.push_words(0, words[:2])
+    await chip.start(0x1)
+    await chip.push_words(0, words[2:])
+    rx = await chip.pop_words(0, n // 16 + 1, timeout_clocks=10 ** 6)
+    task.cancel()
+    tdo_bits = []
+    for i, w in enumerate(rx):
+        k = 16 if i < n // 16 else n % 16
+        tdo_bits += [(w >> (32 - k + b)) & 1 for b in range(k)]
+    captured = sum(b << i for i, b in enumerate(tdo_bits[9:41]))   # the 32 Shift-DR cycles
+    assert tap.states[-3:] == ["EX1DR", "UPDR", "RTI"], f"TAP path {tap.states}"
+    assert captured == idcode, f"IDCODE read {captured:#010x}"
+    if have_sigrok():
+        write_vcd("jtag.vcd", trace)
+        ann = sigrok("jtag.vcd", "jtag:tdi=TDI:tdo=TDO:tck=TCK:tms=TMS", "jtag=bitstring-tdo")
+        dut._log.info("sigrok jtag: " + " | ".join(ann))
+        assert any(f"{idcode:08x}" in a.lower() or f"{idcode:032b}" in a for a in ann), f"sigrok: {ann}"
