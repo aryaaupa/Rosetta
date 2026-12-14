@@ -1,0 +1,42 @@
+; 1-Wire master (Dallas/Maxim), standard speed. DIV = clock in MHz - 1, so
+; one tick is 1 us. Pins: DQ open-drain; SET window = DQ (1 pin), IN_BASE = DQ.
+; Config: OUT_RIGHT = 1, IN_RIGHT = 1.
+; TX word: bits 7:0 byte to send (LSB first), bit 8 = reset/presence first.
+; Each byte is sent with write slots that also sample the line, so writing
+; 0xFF reads a byte. RX: after a reset, one word with bit 31 = presence
+; (0 = a device answered); then one word per byte, sampled byte in bits 7:0.
+.program onewire
+        set   pins, 1
+        set   pindirs, 1
+.wrap_target
+        pull  block
+        mov   x, osr
+        shr   x, 8             ; X = reset flag
+        jmp   !x, bytes
+        tick  now+1            ; DL = next tick
+        set   pins, 0          ; reset pulse, 480 us
+        tick  dl+240
+        tick  dl+240, wait
+        set   pins, 1
+        tick  dl+70, wait      ; sample presence 70 us after release
+        in    pins, 1
+        push  block
+        tick  dl+240
+        tick  dl+170, wait     ; rest of the 480 us presence window
+bytes:  set   y, 7
+        tick  now+2
+slot:   tick  wait             ; 70 us slot
+        set   pins, 0
+        out   x, 1
+        tick  dl+6, wait
+        jmp   !x, keep
+        set   pins, 1          ; writing 1 (or reading): release after 6 us
+keep:   tick  dl+9, wait
+        in    pins, 1          ; sample at 15 us
+        tick  dl+45, wait
+        set   pins, 1          ; writing 0: release at 60 us
+        tick  dl+10
+        jmp   y--, slot            ; next slot or byte starts >= 1 us after release (tREC)
+        in    null, 24         ; byte to bits 7:0
+        push  block
+.wrap

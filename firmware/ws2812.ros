@@ -1,0 +1,31 @@
+; WS2812 / NeoPixel driver, 800 kHz. One TX word per LED: 0x00GGRRBB.
+; Timing in ticks for a 48 MHz clock (1.25 us bit = 60 ticks); use DIV or
+; edit the .defines for other clocks. Pins: SET window = DIN (1 pin).
+; Config: OUT_RIGHT = 0 (MSB first). Stop pushing words to latch (>50 us low).
+.program ws2812
+.define T1H 38                 ; 0.79 us high for a 1
+.define T1L 22
+.define T0H 19                 ; 0.40 us high for a 0
+.define T0L 41
+        set   pins, 0
+        set   pindirs, 1
+.wrap_target
+        pull  block
+        out   null, 8          ; drop the unused top byte
+        set   y, 23
+        tick  now+2
+bit:    tick  wait             ; bit starts exactly on the deadline
+        set   pins, 1
+        out   x, 1
+        jmp   !x, zero
+        tick  dl+T1H, wait
+        set   pins, 0
+        tick  dl+T1L
+        jmp   y--, bit
+        jmp   done
+zero:   tick  dl+T0H, wait
+        set   pins, 0
+        tick  dl+T0L
+        jmp   y--, bit
+done:   tick  wait
+.wrap

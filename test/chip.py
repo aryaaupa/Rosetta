@@ -200,9 +200,8 @@ def have_sigrok():
     return shutil.which("sigrok-cli") is not None
 
 
-def write_vcd(path, traces):
-    """traces: dict name -> list of 0/1 per clock."""
-    ps = CLK_PS
+def write_vcd(path, traces, ps=CLK_PS):
+    """traces: dict name -> list of 0/1 per sample; `ps` = sample period."""
     names = list(traces)
     ids = {n: chr(33 + i) for i, n in enumerate(names)}
     length = max(len(t) for t in traces.values())
