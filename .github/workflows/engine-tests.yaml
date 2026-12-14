@@ -22,5 +22,13 @@ jobs:
         run: |
           make -C test/engine
           python -m cocotb_tools.check_results test/engine/results.xml
+      - name: Formal proof (k-induction) and its planted-bug check
+        run: |
+          pip install z3-solver
+          cd test/formal
+          yowasp-sby -f --yosys yowasp-yosys --abc yowasp-yosys-abc --smtbmc yowasp-yosys-smtbmc engine.sby | tail -3
+          grep -q "DONE (PASS" engine/logfile.txt
+          ./formal_mutants.sh | tee mutants.txt
+          ! grep -qE "SURVIVED|NOT FOUND" mutants.txt
       - name: Mutation tests
         run: python test/engine/mutation_test.py

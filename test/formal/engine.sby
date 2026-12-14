@@ -1,0 +1,15 @@
+# Formal proof of engine safety properties (see the FORMAL block in
+# src/rosetta_engine.v). Run: cd test/formal && yowasp-sby -f engine.sby
+[options]
+mode prove
+depth 4
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal rosetta_engine.v
+prep -top rosetta_engine
+
+[files]
+../../src/rosetta_engine.v

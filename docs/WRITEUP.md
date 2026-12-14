@@ -111,7 +111,14 @@ emulated devices; each has an **independent** decoder as oracle.
 4. **Independent protocol oracles:** sigrok decoders written by other people,
    plus emulated devices. Negative check: configuring a wrong CRC polynomial
    makes sigrok report `CRC16 ERROR` and the test fail.
-5. **Gate-level:** the chip-level tests use only top-level pins so the same
+5. **Formal proof:** k-induction (SymbiYosys + Z3) proves, for every program,
+   configuration and input sequence, that the engine never pops an empty
+   FIFO or pushes into a full one, never drives the non-existent pins
+   P19–P31, keeps its shift counters in range, stays frozen while halted, and
+   that an armed `tick … wait` never releases before its deadline. Three
+   planted bugs (one per class) each make the proof fail, so the properties
+   are not vacuous. `test/formal/`.
+6. **Gate-level:** the chip-level tests use only top-level pins so the same
    tests run on the hardened netlist in CI. (pending)
 
 ### What the verification caught

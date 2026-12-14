@@ -646,4 +646,45 @@ module rosetta_engine (
     end
   end
 
+`ifdef FORMAL
+  // ------------------------------------------------------------------
+  // Formal properties (test/formal/engine.sby), proven by k-induction for
+  // every program, configuration and input sequence. Not synthesised.
+  reg f_init = 1'b0;
+  always @(posedge clk) f_init <= 1'b1;
+  always @(*) if (!f_init) assume (!rst_n);
+
+  always @(*) begin
+    if (rst_n) begin
+      // FIFO protocol: never pop an empty TX FIFO or push into a full RX FIFO
+      assert (!(tx_pop && tx_empty));
+      assert (!(rx_push && rx_full));
+    end
+    if (f_init) begin
+      // P19..P31 do not exist and are never driven
+      assert (odr[31:19] == 13'd0);
+      assert (pins_oe[31:19] == 13'd0);
+      // shift counters stay in range
+      assert (osrc <= 6'd32);
+      assert (isrc <= 6'd32);
+    end
+  end
+
+  always @(posedge clk) if (f_init && $past(f_init) && $past(rst_n) && rst_n) begin
+    // a halted engine is frozen until restarted
+    if ($past(st_halt) && !$past(cfg_restart)) begin
+      assert (pc == $past(pc));
+      assert (x == $past(x) && y == $past(y));
+      assert (isr == $past(isr) && osr == $past(osr));
+      assert (odr == $past(odr) && pins_oe == $past(pins_oe));
+    end
+    // the deadline rule: an armed `tick ... wait` never releases early
+    if ($past(run) && !$past(st_halt) && $past(dcnt) == 5'd0 && $past(armed)
+        && $past(op) == 4'h8 && $past(now) + 16'd1 != $past(dl)) begin
+      assert (pc == $past(pc));
+      assert (armed);
+    end
+  end
+`endif
+
 endmodule
