@@ -12,7 +12,7 @@ Most programmable I/O blocks (the RP2040's PIO and its descendants) make the
 *program* flexible but keep the *bit-level logic* fixed: anything a protocol
 needs below the instruction level — NRZI, Manchester, CRCs, bit stuffing — is
 either done slowly in firmware or by a block named after one protocol.
-Rosetta has three cycle-exact engines whose programs are timed by
+Rosetta has two cycle-exact engines whose programs are timed by
 **absolute deadlines**, and each engine owns a small **programmable bit pipe**:
 a configurable CRC/LFSR, a run-length detector and four LUT4 cells with
 flip-flops. There is no block on the die named after a protocol. USB
@@ -23,19 +23,19 @@ bytes, and checked bit for bit by independent decoders.
 
 ```mermaid
 flowchart LR
-  host[Host MCU] -- SPI --> regs[Registers + instruction memory<br/>3 banks x 32 x 20 bit]
-  regs --> E0 & E1 & E2
+  host[Host MCU] -- SPI --> regs[Registers + instruction memory<br/>2 banks x 32 x 20 bit]
+  regs --> E0 & E1
   subgraph E0[Engine]
     seq[Sequencer<br/>11 instructions<br/>deadline timer] <--> bp[Bit pipe<br/>CRC/LFSR · run-length<br/>4 LUT4 cells]
   end
-  E0 & E1 & E2 <--> mux[Pin mux<br/>open-drain] <--> pins[19 protocol pins]
-  E0 & E1 & E2 <--> fifo[TX/RX FIFOs] <--> host
+  E0 & E1 <--> mux[Pin mux<br/>open-drain] <--> pins[19 protocol pins]
+  E0 & E1 <--> fifo[TX/RX FIFOs] <--> host
 ```
 
 | Block | What it is |
 |---|---|
-| Engines | 3, each with PC, X/Y (16 bit), 32-bit shift registers, a 16-bit deadline register and free-running time base |
-| Instruction memory | 3 banks × 32 words × 20 bits, flip-flops (not SRAM: unproven in CMOS5L silicon). Bank ownership is configurable; fetching from a bank you don't own halts with an error |
+| Engines | 2, each with PC, X/Y (16 bit), 32-bit shift registers, a 16-bit deadline register and free-running time base |
+| Instruction memory | 2 banks × 32 words × 20 bits, flip-flops (not SRAM: unproven in CMOS5L silicon). Bank ownership is configurable; fetching from a bank you don't own halts with an error |
 | Pins | 8 bidirectional (push-pull or open-drain), 5 input, 6 output, all through 2-flop synchronisers; highest engine wins a shared pin |
 | Host | SPI slave, byte-addressed registers, burst access to the 2-word FIFOs |
 
@@ -88,7 +88,7 @@ emulated devices; each has an **independent** decoder as oracle.
 
 | Protocol | Firmware | Oracle(s) |
 |---|---|---|
-| UART TX (3 engines at once, different rates) | `uart_tx.ros` | sigrok `uart`; bit-grid timing check |
+| UART TX (both engines at once, different rates) | `uart_tx.ros` | sigrok `uart`; bit-grid timing check |
 | UART RX (±2% baud error, framing errors dropped) | `uart_rx.ros` | generated waveform vs bytes read back |
 | SPI master, mode 0, both directions | `spi_master.ros` | emulated slave; sigrok `spi` |
 | I2C master: ACK/NACK, repeated START, clock stretching | `i2c_master.ros` | emulated slave; sigrok `i2c` |
@@ -147,7 +147,8 @@ emulated devices; each has an **independent** decoder as oracle.
 | Sign-off | 33 MHz worst case; 48 MHz expected at room temperature, not guaranteed |
 | Bit pipe, first version | 0.80 mm² synthesised (~66% start-of-placement); config writes via a variable part-select alone cost ~2,000 gates |
 | Main build at 70% density | detailed routing started with 41,864 violations and took 4 h; with DRC the run hit GitHub's 6 h limit |
-| Bit pipe v0.6 (LUT3, byte-enable config) + 60% density | (pending) |
+| Bit pipe v0.6 on 3 engines, 60% density | 60.8% utilisation after resizing; detailed routing failed (DRT-0218, congested global route) |
+| 2 engines with bit pipes | 21.4k gates (3 engines with pipes: 31.5k); layout (pending) |
 
 Firmware is written in ticks, so it runs at any clock with recalculated
 divisors; USB low-speed needs 22 ticks per bit at 33 MHz.

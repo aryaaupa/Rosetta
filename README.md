@@ -1,13 +1,14 @@
 # Rosetta — a programmable protocol emulator ASIC
 
 Entry for the [Jane Street protocol emulator ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/),
-built on Tiny Tapeout for IHP 130 nm SG13CMOS5L, 8x4 tiles, 48 MHz target.
+built on Tiny Tapeout for IHP 130 nm SG13CMOS5L, 8x4 tiles, signed off at 33 MHz.
 
-Rosetta speaks hardware protocols from firmware. The current build has three
-cycle-exact I/O engines with three 32-word instruction banks. A planned
-**programmable bit pipe** (CRC/LFSR, run-length detector and LUT4 cells) will
-make line coding and frame checks configurable; it is not implemented yet.
-No block on the die is named after a protocol.
+Rosetta speaks hardware protocols from firmware. Two cycle-exact I/O engines,
+timed by absolute deadlines, each own a **programmable bit pipe** (CRC/LFSR,
+run-length detector, four LUT3 cells) that makes line coding, bit stuffing and
+frame checks configuration rather than silicon. No block on the die is named
+after a protocol. USB low-speed and CAN transmit run as firmware plus a few
+configuration bytes. Start with [docs/WRITEUP.md](docs/WRITEUP.md).
 
 ## What is different
 
@@ -45,7 +46,7 @@ docs/       ISA.md (instruction set), PLAN.md (schedule), info.md (datasheet pag
 
 ## Status (week 2)
 
-- Chip top level: host SPI port, register map (docs/REGISTERS.md), 3 engines,
+- Chip top level: host SPI port, register map (docs/REGISTERS.md), 2 engines with bit pipes,
   banked instruction memory with ownership faults, pin mux, open-drain I/O
 - Firmware verified on the full chip:
   - UART TX on all engines at once, decoded by sigrok at different rates
@@ -59,7 +60,7 @@ docs/       ISA.md (instruction set), PLAN.md (schedule), info.md (datasheet pag
 - Pure-Python assembler and mutation-runner regressions:
   `PYTHONPATH=tools python -m pytest test/unit -q`
 - Area: the first layout run with 4 engines did not fit (1.105 mm² of cells);
-  now 3 engines with shared datapath units. Layout result pending.
+  then 3 engines; with the bit pipe, 2 engines (routing failed at 60.8%).
 
 Bugs and constraints found by verification:
 

@@ -4,7 +4,7 @@ This file is used to generate your project datasheet.
 
 ## How it works
 
-Rosetta is a programmable protocol emulator. Three cycle-exact I/O engines run
+Rosetta is a programmable protocol emulator. Two cycle-exact I/O engines run
 small programs (20-bit instructions, 32-word banks) that read and write pins and
 wait on **absolute deadlines**, so every bit edge lands exactly on a tick grid.
 Each engine also has a **programmable bit pipe**: a 16-bit CRC/LFSR with any

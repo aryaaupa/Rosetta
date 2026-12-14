@@ -41,7 +41,7 @@ def test_origin_override_and_labels_remain_consistent():
     assert p.wrap_top == 65 and p.words[1] & 127 == 64
 
 
-# Banks each program may occupy (chip: 3 banks of 32 words). Default 1.
+# Banks each program may occupy (chip: 2 banks of 32 words). Default 1.
 BANK_BUDGET = {"usb_ls_tx.ros": 2, "can_tx.ros": 2}
 
 
@@ -49,7 +49,7 @@ BANK_BUDGET = {"usb_ls_tx.ros": 2, "can_tx.ros": 2}
 @pytest.mark.parametrize("origin", [0, 32, 64])
 def test_existing_firmware_fits_its_banks(filename, origin):
     banks = BANK_BUDGET.get(filename.name, 1)
-    if origin + 32 * banks > 96:
+    if origin + 32 * banks > 64:
         pytest.skip("program does not start in this bank")
     p = assemble(filename.read_text(), origin=origin)
     assert 0 < len(p.words) <= 32 * banks

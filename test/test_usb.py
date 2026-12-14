@@ -58,7 +58,7 @@ async def test_usb_low_speed_tx(dut):
     await chip.reset()
     prog = await chip.load(0, open(os.path.join(FW, "usb_ls_tx.ros")).read())
     assert len(prog.words) <= 64
-    await chip.write(GLOBAL + 0x07, [0x20])          # banks 0 and 1 -> engine 0, bank 2 -> engine 2
+    await chip.write(GLOBAL + 0x07, [0x00])          # banks 0 and 1 -> engine 0
     cfg = Config(out_right=1, in_right=0, autopull=1, pull_thresh=0, **bitpipe_usb_ls())
     await chip.configure(0, prog, cfg, pin_mask=(1 << DP) | (1 << DM))
     await chip.configure_pipe(0, cfg)

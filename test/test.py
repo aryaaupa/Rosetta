@@ -12,7 +12,7 @@ from chip import Chip, GLOBAL, decode_uart
 from rosetta.model import Config
 
 FW = os.path.join(os.path.dirname(__file__), "../firmware")
-NUM_ENGINES = 3
+NUM_ENGINES = 2
 
 
 def fw(name):

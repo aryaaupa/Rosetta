@@ -35,8 +35,8 @@ the RTL is built; every change is recorded in the changelog at the bottom.
 
 | Resource | Count | Notes |
 |---|---|---|
-| Engines | 3 (E0–E2), `NUM_ENGINES` parameter; TX/RX FIFOs 2 words each | Independent, all run at `clk` (target 48 MHz signed off, 60 MHz typical) |
-| Instruction memory | 3 banks × 32 × 20 bit | Each bank has one owner engine (configurable); an engine may own several banks (programs up to 96 words) |
+| Engines | 2 (E0–E1), `NUM_ENGINES` parameter; TX/RX FIFOs 2 words each; each with a bit pipe | Independent, all run at `clk` (target 48 MHz signed off, 60 MHz typical) |
+| Instruction memory | 2 banks × 32 × 20 bit | Each bank has one owner engine (configurable); an engine may own several banks (programs up to 96 words) |
 | Protocol pins | 19 (P0–P18) | See §6 |
 | Shared flags | 8 (F0–F7) | Set, clear and wait from any engine; readable and writable by host; F7–F4 can raise the host IRQ |
 | Host port | SPI slave, mode 0 | Loads programs and configuration, moves FIFO data, debugs |
@@ -284,6 +284,11 @@ halt, single-step, `PC/X/Y/ISR/OSR/NOW/DL` readback and instruction injection
   example says its power scheme is not proven in silicon. Winners get their chip
   on a board, so a dead memory would mean a dead demo. 4 × 32 × 20 bits is about
   2,560 flops, roughly a tenth of the 8x4 area.
+- **Update (week 3): two engines, each with a bit pipe.** With the bit pipe
+  on three engines, placement reached 60.8% and detailed routing failed
+  (OpenROAD DRT-0218 after a congested global route). Flexibility is the
+  main criterion and the bit pipe carries it, so the third engine went
+  instead: 21.4k gates against 31.5k.
 - **Update (week 2): three engines, not four.** The first full layout run
   synthesised four engines to 1.105 mm² of cells in a ~1.22 mm² area and
   failed placement. Measuring area per instruction showed no single culprit,

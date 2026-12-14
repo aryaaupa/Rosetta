@@ -67,7 +67,7 @@ async def test_can_tx(dut):
     chip = Chip(dut)
     await chip.reset()
     prog = await chip.load(0, open(os.path.join(FW, "can_tx.ros")).read())
-    await chip.write(GLOBAL + 0x07, [0x20])           # banks 0, 1 -> engine 0
+    await chip.write(GLOBAL + 0x07, [0x00])           # banks 0, 1 -> engine 0
     cfg = Config(set_base=TX, set_count=1, out_base=TX, out_count=1, out_right=0, in_right=0,
                  autopull=1, pull_thresh=0, **bitpipe_can())
     await chip.configure(0, prog, cfg, pin_mask=1 << TX)

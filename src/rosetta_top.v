@@ -11,7 +11,7 @@
 `default_nettype none
 
 module tt_um_aryaaupa_rosetta #(
-    parameter NUM_ENGINES = 3,     // one 32-word instruction bank per engine
+    parameter NUM_ENGINES = 2,     // one 32-word instruction bank per engine
     parameter FIFO_LOG2   = 1      // TX/RX FIFO depth = 2 words (area: see docs/ISA.md 8)
 ) (
     input  wire [7:0] ui_in,    // [0] HCS_n, [1] HSCK, [2] HMOSI, [7:3] P8..P12
