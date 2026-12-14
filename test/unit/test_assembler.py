@@ -72,3 +72,16 @@ def test_cli_reports_errors_without_tracebacks(tmp_path, source, args, exitcode)
     assert "Traceback" not in result.stderr
     if exitcode:
         assert result.stderr
+
+
+def test_micropython_driver_matches_firmware():
+    """tools/host/rosetta_mp.py embeds uart_tx.ros as machine code; keep them in sync."""
+    import ast
+    src = (ROOT / "tools/host/rosetta_mp.py").read_text()
+    tree = ast.parse(src)
+    words = next(ast.literal_eval(n.value) for n in tree.body
+                 if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
+                 and n.targets[0].id == "UART_TX")
+    p = assemble((ROOT / "firmware/uart_tx.ros").read_text())
+    assert words == p.words
+    assert "wrap_bottom=%d, wrap_top=%d" % (p.wrap_bottom, p.wrap_top) in src
