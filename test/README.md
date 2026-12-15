@@ -13,8 +13,8 @@ Run the following from the repository root:
 # Assembler/layout/CLI validation and mutation-runner failure handling
 PYTHONPATH=tools python -m pytest test/unit -q
 
-# Full chip: host SPI/registers, three concurrent UART transmitters,
-# UART RX, SPI mode 0 and I2C stretching/NACK
+# Full chip: host SPI/registers, two concurrent UART transmitters,
+# UART RX, SPI mode 0, I2C, USB LS TX, CAN TX, WS2812, 1-Wire and JTAG
 make -C test
 python -m cocotb_tools.check_results test/results.xml
 
@@ -55,4 +55,4 @@ python -m cocotb_tools.check_results test/results.xml
 ```
 
 The GDS workflow supplies these separately. Passing RTL tests does not establish
-layout completion or timing closure at the 48 MHz target.
+layout completion or timing closure at any particular frequency.

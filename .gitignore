@@ -18,3 +18,7 @@ tools/rosetta/__pycache__/
 test/unit/__pycache__/
 test/formal/engine/
 test/formal/mut/
+
+# Local AI editor settings
+.claude/
+CLAUDE.local.md

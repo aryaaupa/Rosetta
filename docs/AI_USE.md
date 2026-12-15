@@ -12,3 +12,4 @@ The competition asks entrants to describe any AI use. Each entry: date, tool, wh
 | 2026-12-14 | Claude | Layout-log analysis (routing congestion, 6 h limit); bit pipe narrowed to LUT3/8 sources; config-write rewrite; Yosys loop fix | Same lockstep, chip and mutation suites re-run on every change |
 | 2026-12-14 | Claude | Formal safety properties (SymbiYosys k-induction) with planted-bug check; JTAG post-freeze firmware | Proof checked to fail on three planted bugs |
 | 2026-12-14 | Claude | Engine count decision (2 engines with bit pipes) from layout failure analysis; RTL freeze; final write-up numbers | Layout, precheck and gate-level results from CI logs |
+| 2026-12-15 | ChatGPT (OpenAI) | Simplified README and project write-up; removed Claude-specific editor configuration; corrected stale documentation and metadata against the frozen design | Documentation-only changes; author review pending. No new RTL, simulation or layout results claimed. |

@@ -26,9 +26,9 @@ The chip is controlled over an SPI slave port (mode 0, HSCK at most clk/10):
 `ui[0]` HCS_n, `ui[1]` HSCK, `ui[2]` HMOSI, `uo[0]` HMISO, `uo[1]` HIRQ.
 Transactions are `0x02` (write) or `0x03` (read), a 16-bit address, then data.
 
-1. Clock the design (signed off at 33 MHz; about 54 MHz typical) and reset it.
+1. Clock the design (signed off at 33 MHz; 61.9 MHz typical, estimated by post-route STA) and reset it.
 2. Read address `0x300F`: it returns `0x52` ("R"), and `0x300E` returns the version.
-3. Assemble a program, e.g. `python -m rosetta.asm firmware/uart_tx.ros -o uart.hex`,
+3. Assemble a program, e.g. `PYTHONPATH=tools python -m rosetta.asm firmware/uart_tx.ros -o uart.hex`,
    and write it to instruction memory (4 bytes per word at `4 × address`).
 4. Write the engine configuration at `0x1000 + 0x20·e` (pin windows, pin mask
    at offsets `0x10–0x12`), and optionally the bit pipe at `0x1800 + 0x20·e`.

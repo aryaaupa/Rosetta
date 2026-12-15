@@ -1,19 +1,20 @@
-# Plan — deadline 2027-01-18 23:59 AoE
+# Project checklist
 
-The fourth engine has already been cut for area: the current default is three
-engines and three instruction banks. Further cut order: USB low-speed, then LUT
-cells → fixed NRZI/Manchester options.
+Submission deadline recorded in the original plan: January 18, 2027, 23:59 AoE.
 
-Gate-level simulation of the hardened netlist runs on every protocol test from week 2 (the competition page strongly recommends it).
+## Completed in the current repository
 
-| Week | Dates | Goal | Done when |
-|---|---|---|---|
-| 1 | Dec 13–20 | ISA frozen at v1.0; assembler; Python golden model; one engine in RTL | UART TX passes against the sigrok `uart` decoder |
-| 2 | Dec 21–27 | Host SPI, FIFOs, 3 engines, pin muxing; UART RX, SPI modes 0–3, I2C 100/400 kHz | All pass sigrok decoders; first 8x4 GDS run, timing report |
-| 3 | Dec 28–Jan 3 | Bit pipe (CRC, RUN, LUT cells); USB low-speed TX/RX in sim; FPGA build | Tag `rtl-freeze` |
-| 4 | Jan 4–10 | Firmware-only protocols after freeze: JTAG, SWD, PS/2, 1-Wire, WS2812, CAN, SMBus; formal proofs; timing closure at 48 MHz | Precheck passes; USB keyboard enumerates on a real PC from the FPGA build (stretch) |
-| 5 | Jan 11–18 | Write-up, architecture diagrams, demo video, final precheck | Submission form sent |
+- Two-engine RTL with programmable bit pipes and SPI host interface.
+- Simulation demos for UART, SPI, I2C, USB low-speed TX and CAN TX.
+- RTL frozen at `rtl-freeze`; WS2812, 1-Wire and JTAG added in firmware.
+- Formal engine safety proofs, mutation testing and gate-level simulation.
+- Routed 8 × 4 layout, signed off at 33 MHz.
 
-## Decisions
+## Before submission
 
-Settled in docs/ISA.md §8: flip-flop instruction memory, 48 MHz target, three engines (parameterised; reduced from four for area), no 10BASE-T. Verilog for the RTL.
+- Review the final documentation and AI-use log.
+- Check the latest CI results and submission artifacts against the frozen RTL.
+- Prepare a short demonstration and complete the competition submission form.
+- Treat FPGA or physical-device testing, USB RX and other protocol extensions as future work unless completed and verified.
+
+See [WRITEUP.md](WRITEUP.md) for design decisions and reported results.

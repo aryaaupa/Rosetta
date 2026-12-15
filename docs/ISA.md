@@ -1,8 +1,6 @@
-# Rosetta ISA — Draft v0.3
+# Rosetta instruction set
 
-Status: **draft, open for review.** Exact execution semantics are normative in
-[SEMANTICS.md](SEMANTICS.md) (v0.3), which wins where the two differ. Field widths and encodings will change while
-the RTL is built; every change is recorded in the changelog at the bottom.
+This document is the original ISA design reference with selected updates for the frozen two-engine build. Some historical design notes and draft instruction descriptions remain. For exact current behavior, use [SEMANTICS.md](SEMANTICS.md) and [REGISTERS.md](REGISTERS.md), which take precedence. See [WRITEUP.md](WRITEUP.md) for current layout results.
 
 ## 1. Design principles
 
@@ -18,7 +16,7 @@ the RTL is built; every change is recorded in the changelog at the bottom.
    This makes drift-free fractional bit rates and multi-branch decoders easy to
    write and easy to verify.
 3. **Programmable logic, not just a programmable program.** Each engine owns a
-   small bit pipe with four LUT4 cells. Line codes (NRZI, Manchester,
+   small bit pipe with four LUT3 cells. Line codes (NRZI, Manchester,
    differential, inversion, SE0 forcing) are truth tables in a configuration
    image, not gates.
 4. **Every encoding is defined.** Reserved opcodes halt the engine and set an
@@ -26,8 +24,7 @@ the RTL is built; every change is recorded in the changelog at the bottom.
    around.
 5. **Timing is checkable before it runs.** Every instruction takes exactly one
    engine tick plus its delay field, except the documented stalls (`wait`,
-   blocking `push`/`pull`, `tick` with wait). The assembler uses this to report
-   worst-case cycles between deadlines and rejects programs that can miss one.
+   blocking `push`/`pull`, `tick` with wait). The assembler validates syntax, encoding and program layout. Automatic worst-case deadline checking is future work.
 
 ## 2. Programmer's model
 
@@ -35,8 +32,8 @@ the RTL is built; every change is recorded in the changelog at the bottom.
 
 | Resource | Count | Notes |
 |---|---|---|
-| Engines | 2 (E0–E1), `NUM_ENGINES` parameter; TX/RX FIFOs 2 words each; each with a bit pipe | Independent, all run at `clk` (target 48 MHz signed off, 60 MHz typical) |
-| Instruction memory | 2 banks × 32 × 20 bit | Each bank has one owner engine (configurable); an engine may own several banks (programs up to 96 words) |
+| Engines | 2 (E0–E1), `NUM_ENGINES` parameter; TX/RX FIFOs 2 words each; each with a bit pipe | Independent, all run at `clk` (33 MHz sign-off; 61.9 MHz typical STA estimate) |
+| Instruction memory | 2 banks × 32 × 20 bit | Each bank has one owner engine (configurable); an engine may own several banks (programs up to 64 words) |
 | Protocol pins | 19 (P0–P18) | See §6 |
 | Shared flags | 8 (F0–F7) | Set, clear and wait from any engine; readable and writable by host; F7–F4 can raise the host IRQ |
 | Host port | SPI slave, mode 0 | Loads programs and configuration, moves FIFO data, debugs |
@@ -51,11 +48,11 @@ the RTL is built; every change is recorded in the changelog at the bottom.
 | `ISR` | 32 | Input shift register, drained by `push` (or autopush) into the RX FIFO |
 | `NOW` | 16 | Free-running time base. Increments once per engine tick (after the clock divider) |
 | `DL` | 16 | Deadline. `tick` modifies it; waiting completes when `NOW == DL` |
-| `CRC` | 32 | Polynomial unit state (§5.1) |
+| `CRC` | 16 | Polynomial unit state (§5.1) |
 | `RUN` | 4 | Run-length counter (§5.2) |
 | `ODR` | 19 | Output data latches for the engine's mapped pins |
 | `OER` | 19 | Output enable latches (bidirectional pins only) |
-| `TXF`, `RXF` | 4 × 32 each | TX and RX FIFOs to the host |
+| `TXF`, `RXF` | 2 × 32 each | TX and RX FIFOs to the host |
 | `ST` | 8 | Status flags: `TIMEOUT`, `LATE`, `RUNHIT`, `CRCOK`, `TXEMPTY`, `RXFULL`, `ERR`, `HALT` |
 
 ### 2.3 Clocking
@@ -147,7 +144,7 @@ exactly 3 ticks after the pad changes (tested in `test/engine/test_edges.py`).
 outputs 0–3), `CRC`. `out` destinations: pins, `X`, `Y`, null, `PINDIRS`, `PC`,
 `ISR`, `EXEC` (execute the shifted word as an instruction).
 
-Bit `B` routes each shifted bit through the bit pipe: it is fed to the CRC and
+Bit `B` routes a single-bit shift through the bit pipe: it is fed to the CRC and
 run-length units and appears on the bit-pipe source bus (§5.4) for the LUT
 cells. Shift direction, autopull/autopush and thresholds are per-engine
 configuration, as on PIO.
@@ -209,9 +206,9 @@ protocol-specific.
 
 ### 5.1 Polynomial unit (CRC / LFSR)
 
-Serial Galois LFSR of width `CRC_W` (1–32), polynomial `CRC_POLY`, initial
+Serial Galois LFSR of width `CRC_W` (1–16), polynomial `CRC_POLY`, initial
 value `CRC_INIT`, check value `CRC_RES`. Fed one bit per shifted bit when
-enabled. Covers CRC-5/CRC-16 (USB), CRC-15 (CAN), CRC-32 (Ethernet), CRC-8
+enabled. Covers CRC-5/CRC-16 (USB), CRC-15 (CAN), CRC-8
 (SMBus PEC, 1-Wire), and PRBS generation / scrambling (feed zeros, read
 output).
 
@@ -225,34 +222,22 @@ line-idle sensing.
 
 ### 5.3 LUT cells
 
-Four cells. Each cell is a LUT4 (16-bit truth table) with an optional output
-flip-flop and clock-enable select (every tick, or bit strobe only). Each of
-its four inputs selects one of the 16 bit-pipe sources (§5.4). Any cell output
-can replace the data of any of the engine's output pins, and cells can feed
-each other, so small sequential encoders/decoders can be built:
+Four LUT3 cells per engine, each with an 8-bit truth table, optional registered output and selectable update timing (every executed tick or bit strobe). Two configurable pin overrides route registered cell outputs to pins. See [SEMANTICS.md §7.3](SEMANTICS.md#73-lut-cells-v06-lut3-8-sources) for the exact behavior.
 
-| Line code | Cells used |
-|---|---|
-| NRZI (USB) | 1 cell, registered: `q' = q XOR NOT bit` |
-| NRZI decode | 2 cells: a registered copy of the pin, then `bit = NOT (pin XOR pin_prev)` |
-| Manchester (10BASE-T, DALI) | 1 cell: `bit XOR phase` |
-| Differential pair | 2 cells: `p`, `NOT p` |
-| USB D+/D- with SE0 | 2 cells: `D+ = NRZI & !force0`, `D- = !NRZI & !force0` |
-| Parity accumulation | 1 cell, registered XOR |
-
-### 5.4 Source bus (per engine, 16 signals)
+### 5.4 Source bus (8 signals)
 
 | Index | Signal |
 |---|---|
-| 0 | last bit shifted by `out` (B=1) |
-| 1 | last bit shifted by `in` (B=1) |
-| 2 | bit strobe (one tick pulse per shifted bit) |
-| 3 | phase (toggles on every `tick` deadline hit) |
-| 4–7 | LUT cell outputs 0–3 |
-| 8–11 | mapped inputs `IN_BASE+0` … `+3` (synchronised) |
-| 12 | CRC most significant bit |
-| 13 | `RUNHIT` |
-| 14–15 | force bits 0–1 (`bit force`) |
+| 0 | TX bit (or LAST when there is no applicable strobe) |
+| 1 | LAST |
+| 2 | PHASE |
+| 3 | Synchronized input at IN_BASE |
+| 4 | Cell 0 |
+| 5 | Cell 1 |
+| 6 | FORCE[0] |
+| 7 | FORCE[1] |
+
+Cell references use combinational outputs only from lower-numbered cells; otherwise they use registered state.
 
 ## 6. Pins
 
@@ -271,13 +256,13 @@ transceiver) direct.
 
 ## 7. Host interface (summary)
 
-SPI mode 0, `HSCK ≤ clk/4`. Frame: 1 command byte (`R/W`, space, burst),
+SPI mode 0, `HSCK ≤ clk/10`. Frame: 1 command byte (0x02 write, 0x03 read),
 2 address bytes, then data with auto-increment. Spaces: instruction memory,
 engine configuration, bit-pipe configuration, FIFOs, debug. Debug supports
 halt, single-step, `PC/X/Y/ISR/OSR/NOW/DL` readback and instruction injection
-(`EXEC`). Full register map: `docs/REGISTERS.md` (to be written).
+(`EXEC`). Full register map: [REGISTERS.md](REGISTERS.md).
 
-## 8. Decisions (from the competition page and Tiny Tapeout docs)
+## 8. Historical design decisions (not current specifications)
 
 - **Instruction memory is flip-flops, not an SRAM macro.** The competition page
   says there is no CMOS5L silicon back yet, and Tiny Tapeout's own CMOS5L SRAM

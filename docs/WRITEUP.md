@@ -1,183 +1,159 @@
-# Rosetta: a protocol emulator whose logic is programmable too
+# Rosetta: one chip, different protocols
 
-*Arya Upadhyay — Jane Street × Tiny Tapeout protocol emulator ASIC competition.
-IHP 130 nm SG13CMOS5L, 8x4 tiles.*
+Arya Upadhyay · Jane Street × Tiny Tapeout protocol emulator ASIC competition  
+IHP 130 nm SG13CMOS5L · 8 × 4 tiles
 
-> Every number here comes from a test or a layout log in this repository.
-> RTL frozen at git tag `rtl-freeze`.
+## Why Rosetta?
 
-## 1. The idea in one paragraph
+The question I wanted to explore with Rosetta was pretty simple: how much of a communication protocol actually needs to be built into hardware?
 
-Most programmable I/O blocks (the RP2040's PIO and its descendants) make the
-*program* flexible but keep the *bit-level logic* fixed: anything a protocol
-needs below the instruction level — NRZI, Manchester, CRCs, bit stuffing — is
-either done slowly in firmware or by a block named after one protocol.
-Rosetta has two cycle-exact engines whose programs are timed by
-**absolute deadlines**, and each engine owns a small **programmable bit pipe**:
-a configurable CRC/LFSR, a run-length detector and four LUT4 cells with
-flip-flops. There is no block on the die named after a protocol. USB
-low-speed and CAN were brought up as firmware plus a few configuration
-bytes, and checked bit for bit by independent decoders.
+Programmable I/O already lets you change the program that controls the pins. The problem is that protocols like USB and CAN also need things like line encoding, bit stuffing and CRC checks. Doing all of that in firmware can take too many cycles, but adding a separate hardware block for every protocol defeats the purpose.
 
-## 2. Architecture
+Rosetta is an attempt to sit somewhere in between. It has two independent I/O engines, each with its own small programmable bit pipe. The engines handle timing and instructions, while the bit pipe handles some of the repetitive bit-level work. The goal is to support a new protocol by changing firmware and configuration instead of redesigning the chip.
+
+## 1. How it works
 
 ```mermaid
 flowchart LR
-  host[Host MCU] -- SPI --> regs[Registers + instruction memory<br/>2 banks x 32 x 20 bit]
-  regs --> E0 & E1
-  subgraph E0[Engine]
-    seq[Sequencer<br/>11 instructions<br/>deadline timer] <--> bp[Bit pipe<br/>CRC/LFSR · run-length<br/>4 LUT4 cells]
-  end
-  E0 & E1 <--> mux[Pin mux<br/>open-drain] <--> pins[19 protocol pins]
-  E0 & E1 <--> fifo[TX/RX FIFOs] <--> host
+  Host[Host microcontroller] <-->|SPI| Reg[Registers and program memory]
+  Reg --> E0[Engine 0 + bit pipe]
+  Reg --> E1[Engine 1 + bit pipe]
+  E0 <--> FIFO[TX/RX FIFOs]
+  E1 <--> FIFO
+  FIFO <--> Host
+  E0 <--> Pins[Pin mux and 19 protocol pins]
+  E1 <--> Pins
 ```
 
-| Block | What it is |
+| Part | What it does |
 |---|---|
-| Engines | 2, each with PC, X/Y (16 bit), 32-bit shift registers, a 16-bit deadline register and free-running time base |
-| Instruction memory | 2 banks × 32 words × 20 bits, flip-flops (not SRAM: unproven in CMOS5L silicon). Bank ownership is configurable; fetching from a bank you don't own halts with an error |
-| Pins | 8 bidirectional (push-pull or open-drain), 5 input, 6 output, all through 2-flop synchronisers; highest engine wins a shared pin |
-| Host | SPI slave, byte-addressed registers, burst access to the 2-word FIFOs |
+| Two I/O engines | Execute 11 instructions, with a program counter, two 16-bit working registers, 32-bit shift registers and a 16-bit timer/deadline |
+| Program memory | Two banks of 32 × 20-bit instructions, implemented with flip-flops; bank ownership is configurable |
+| Bit pipe | Configurable CRC/LFSR, run-length detection and four LUT3 cells per engine |
+| Host interface | SPI slave with byte-addressed registers and burst access to two-word TX/RX FIFOs |
+| Pins | 8 bidirectional, 5 input and 6 output pins; inputs are synchronized, and the higher-numbered engine wins a shared output |
 
-Full details: [ISA.md](ISA.md), [SEMANTICS.md](SEMANTICS.md) (normative),
-[REGISTERS.md](REGISTERS.md).
+### Timing
 
-### 2.1 Time is absolute
+Rather than counting how many cycles a particular path through the program takes, Rosetta uses an absolute deadline. The `tick` instruction updates the deadline register (`DL`). If it waits, the next instruction executes when `NOW == DL`.
 
-`tick` moves a 16-bit deadline register and optionally waits for it. The rule
-is simple and testable: *the instruction after a waiting tick executes on the
-tick where `NOW == DL`*. Bit edges therefore land exactly on a grid no matter
-how many branches ran in between, fractional bit rates are exact on average
-(add 417, 417, 416 … for 115200 baud at 48 MHz), and a deadline that has
-already passed sets a `LATE` flag the host can read — a silicon-level
-assertion that the firmware kept up. That flag found two real firmware bugs
-during bring-up (section 5).
+This is useful because branches can take different amounts of time without changing when the next bit needs to go out, provided the program finishes before its deadline. It also allows fractional bit rates. For example, at 48 MHz, a 115200-baud signal can use intervals of 417, 417 and 416 ticks in rotation.
 
-### 2.2 The bit pipe
+If the program misses a deadline, the engine sets a `LATE` flag that the host can read. That flag was useful during USB firmware bring-up: it exposed two cases where the deadline was being reset too late.
 
-Single-bit `out … pipe` / `in … pipe` instructions and `bit strobe` feed a
-per-engine pipe:
+### The bit pipe
 
-- **CRC/LFSR:** any polynomial up to 16 bits, any initial value and check
-  value; `jmp crcok`, `in crc`.
-- **Run-length unit:** counts 0s, 1s or equal neighbours up to 15 and raises
-  `RUNHIT` (`jmp run`). This is bit stuffing for USB (six 1s), CAN (five equal
-  bits) and HDLC.
-- **Four LUT3 cells:** each of three inputs selects one of 8 signals (the bit
-  being sent, the last bit, a phase that toggles on every deadline, a pin,
-  cells 0–1, two firmware-set "force" bits). An earlier LUT4 / 16-source
-  version cost 36% more area than the core it served; selectors dominated
-  and no protocol used the extra sources, so they were cut.
-  Cells may have a flip-flop, clocked every tick or only on strobes, and two
-  pin overrides route cell flip-flops straight to pins. Cells only see lower
-  cells combinationally, so no configuration can create a loop.
+Each engine has three types of configurable logic:
 
-| Protocol need | How it is configured |
+- A CRC/LFSR with a polynomial up to 16 bits and configurable initial and check values.
+- A run-length detector that counts zeros, ones or consecutive equal bits and raises `RUNHIT` at the configured length (up to 15).
+- Four LUT3 cells. Each has three inputs selected from eight possible signals and an optional flip-flop. Two pin overrides can drive pins directly from cell state.
+
+The LUT inputs include the current TX bit, the previous bit, a phase signal, a synchronized pin, cells 0 and 1, and two software-controlled force bits. Combinational connections only go from lower-numbered cells to higher-numbered cells; other cell references use registered state. This prevents combinational loops.
+
+Here is how the same hardware can be configured for USB and CAN:
+
+| Function | Configuration |
 |---|---|
-| USB NRZI | cell 0, flip-flop on strobes: `q' = bit ? q : !q` |
-| USB D+/D− and SE0 | cells 1–2: `D+ = nrzi & !force0`, `D− = !nrzi & !force0` |
-| USB bit stuffing | run unit, count 1s, N = 6 |
-| USB CRC16 | CRC poly 0x8005, init 0xFFFF |
-| CAN stuffing | run unit, equal neighbours, N = 5; cell 0 = last bit picks the stuff polarity |
-| CAN CRC-15 | CRC poly 0x4599, width 15 |
+| USB NRZI | Cell 0 toggles its state when the incoming bit is 0: `q' = bit ? q : !q` |
+| USB D+/D− and SE0 | Cells 1 and 2 generate opposite outputs, or both low using force0 |
+| USB bit stuffing | Count six consecutive 1s |
+| USB CRC16 | Polynomial 0x8005, initial value 0xFFFF |
+| CAN bit stuffing | Count five equal bits; use cell 0 to select the stuff-bit polarity |
+| CAN CRC-15 | Polynomial 0x4599, width 15 |
 
-## 3. Protocols demonstrated
+The [ISA](ISA.md), [execution semantics](SEMANTICS.md) and [register map](REGISTERS.md) contain the lower-level details.
 
-All run on the full chip through the SPI host port, in simulation, against
-emulated devices; each has an **independent** decoder as oracle.
+## 2. What has been tested?
 
-| Protocol | Firmware | Oracle(s) |
-|---|---|---|
-| UART TX (both engines at once, different rates) | `uart_tx.ros` | sigrok `uart`; bit-grid timing check |
-| UART RX (±2% baud error, framing errors dropped) | `uart_rx.ros` | generated waveform vs bytes read back |
-| SPI master, mode 0, both directions | `spi_master.ros` | emulated slave; sigrok `spi` |
-| I2C master: ACK/NACK, repeated START, clock stretching | `i2c_master.ros` | emulated slave; sigrok `i2c` |
-| USB low-speed TX: DATA0 with stuffing + CRC16, ACK | `usb_ls_tx.ros` | sigrok `usb_signalling` + `usb_packet` (checks CRC16) |
-| CAN 2.0A TX: stuffing + CRC-15 | `can_tx.ros` | independent CAN encoder (bit-exact); sigrok `can` |
-| **Added after the RTL freeze** (firmware + tests only): | | |
-| WS2812 / NeoPixel, 800 kHz | `ws2812.ros` | pulse widths exact to the clock; sigrok `rgb_led_ws281x` |
-| 1-Wire master: reset/presence, READ ROM | `onewire.ros` | emulated device returns a ROM with CRC-8; sigrok `onewire_network` |
-| JTAG master: IDCODE through the TAP state machine | `jtag.ros` | emulated IEEE 1149.1 TAP; sigrok `jtag` |
+All of these tests run on the full chip in simulation through the SPI host interface. The protocol tests use independent decoders or emulated devices rather than just checking that the firmware runs.
 
-## 4. Verification
-
-1. **A normative semantics document** ([SEMANTICS.md](SEMANTICS.md)) that
-   the RTL, a Python golden model and the assembler are each written from
-   independently.
-2. **Lockstep:** 200 constrained-random programs × 1,000 cycles, random
-   configuration including the bit pipe, every architectural register
-   compared on every clock.
-3. **Mutation testing:** 16 deliberate RTL bugs (5 in the bit pipe); all 16
-   are caught. The runner only counts a mutant as caught when a test fails by
-   assertion against an identical passing baseline, so tool errors cannot
-   inflate the score.
-4. **Independent protocol oracles:** sigrok decoders written by other people,
-   plus emulated devices. Negative check: configuring a wrong CRC polynomial
-   makes sigrok report `CRC16 ERROR` and the test fail.
-5. **Formal proof:** k-induction (SymbiYosys + Z3) proves, for every program,
-   configuration and input sequence, that the engine never pops an empty
-   FIFO or pushes into a full one, never drives the non-existent pins
-   P19–P31, keeps its shift counters in range, stays frozen while halted, and
-   that an armed `tick … wait` never releases before its deadline. Three
-   planted bugs (one per class) each make the proof fail, so the properties
-   are not vacuous. `test/formal/`.
-6. **Gate-level:** the chip-level tests use only top-level pins, so the same
-   tests run on the hardened netlist in CI; they pass on the frozen layout.
-
-### What the verification caught
-
-| Found by | Bug |
+| Protocol | What was tested |
 |---|---|
-| Random lockstep | RTL counter overflow: 32 + 32 wrapped to 0 |
-| Random lockstep | Model applied a FIFO push after a same-cycle pop |
-| Random lockstep | Model let LUT cells see state updated earlier in the same tick |
-| Mutation testing | Test hole: edge polarity was never exercised |
-| Emulated I2C slave | Firmware enabled drivers before raising SDA: a false START |
-| `LATE` flag | USB firmware re-anchored its deadline too late, twice |
-| sigrok `usb_packet` | NRZI reset state was K, producing a glitch packet at start-up |
-| sigrok `can` | Test used identifier 0x7FF, which CAN forbids |
-| Simulation X | FIFO exposed unwritten storage after a burst read drained it |
-| Layout flow | Four engines did not fit (below) |
+| [UART TX](../firmware/uart_tx.ros) | Both engines transmitting at different rates; sigrok decoding and bit timing |
+| [UART RX](../firmware/uart_rx.ros) | ±2% baud error and dropping frames with invalid stop bits |
+| [SPI](../firmware/spi_master.ros) | Mode 0, transmit and receive against an emulated slave |
+| [I2C](../firmware/i2c_master.ros) | ACK/NACK, repeated START and clock stretching |
+| [USB low-speed TX](../firmware/usb_ls_tx.ros) | DATA0 packets with stuffing and CRC16, plus ACK; sigrok USB decoding |
+| [CAN TX](../firmware/can_tx.ros) | CAN 2.0A, bit stuffing and CRC-15; independent encoder and sigrok |
 
-## 5. Physical design
+The RTL was then frozen at the Git tag `rtl-freeze`. Three more protocols were added without changing the Verilog:
 
-| Step | Result |
+| Protocol | What was tested |
 |---|---|
-| 4 engines, 4-word FIFOs | 1.105 mm² of cells for ~1.22 mm² of core; global placement failed |
-| Per-instruction area ablation | no single culprit; shared one adder, one source mux and the shifters across instructions |
-| 3 engines, 2-word FIFOs | ~52% utilisation; DRC, LVS, antenna clean |
-| Timing (STA, max frequency) | 33.9 MHz slow (1.08 V, 125 °C), 54.2 MHz typical (1.2 V, 25 °C), 84.5 MHz fast |
-| Sign-off | 33 MHz worst case; 48 MHz expected at room temperature (typical corner 61.9 MHz) |
-| Bit pipe, first version | 0.80 mm² synthesised (~66% start-of-placement); config writes via a variable part-select alone cost ~2,000 gates |
-| Main build at 70% density | detailed routing started with 41,864 violations and took 4 h; with DRC the run hit GitHub's 6 h limit |
-| Bit pipe v0.6 on 3 engines, 60% density | 60.8% utilisation after resizing; detailed routing failed (DRT-0218, congested global route) |
-| **2 engines with bit pipes (frozen)** | 21.4k gates; 41.4% utilisation; detailed routing converged to 0 violations; DRC, LVS, antenna pass; gate-level tests pass; whole flow 2 h 17 min |
-| Timing, frozen design (post-route STA) | 39.1 MHz slow (1.08 V, 125 °C), 61.9 MHz typical, 94.7 MHz fast; no setup or hold violations at the 33 MHz sign-off |
+| [WS2812](../firmware/ws2812.ros) | 800 kHz signalling and clock-exact pulse widths |
+| [1-Wire](../firmware/onewire.ros) | Reset, presence and READ ROM from an emulated device with CRC-8 |
+| [JTAG](../firmware/jtag.ros) | Reading IDCODE through an emulated IEEE 1149.1 TAP state machine |
 
-Firmware is written in ticks, so it runs at any clock with recalculated
-divisors; USB low-speed needs 22 ticks per bit at 33 MHz.
+To check the firmware-only claim against the frozen RTL:
 
-### Proving flexibility with git
-
-The RTL is frozen at tag `rtl-freeze`. Every protocol in the "added after the
-RTL freeze" rows was written afterwards; this command shows that no RTL file
-changed since the tag:
-
-```
+```sh
 git diff --stat rtl-freeze -- src/
 ```
 
-## 6. Limitations
+This was an important part of the project because the point of Rosetta is not just to support a list of protocols. It is to see whether the hardware can support protocols that are added later.
 
-- USB is transmit-only so far; 10BASE-T was dropped (needs exactly 60 MHz
-  and a tight oscillator).
-- Output-only pins come out of reset low; signals that must idle high
-  belong on bidirectional pins (documented in REGISTERS.md).
-- The host link is SPI at `clk/10`; streaming protocols need the host to keep
-  2-word FIFOs fed (bursts of 4 bytes per word).
+## 3. Verification
 
-## 7. Use of AI tools
+A Python reference model and the Verilog implementation use the same written [semantics](SEMANTICS.md), but are separate implementations. The tests compare their architectural registers on every clock.
 
-Claude (Anthropic) was used as a research and engineering assistant under
-the author's direction; each use is logged in [AI_USE.md](AI_USE.md). Every
-result in this document comes from a test or tool log in the repository.
+- **Random testing:** 200 constrained-random programs, each running for 1,000 cycles, including random bit-pipe configurations.
+- **Mutation testing:** 16 deliberately introduced RTL bugs (five in the bit pipe); all 16 were detected. A mutation only counts when an assertion fails against a passing baseline, not when the tools fail.
+- **Protocol decoding:** sigrok and emulated devices check the actual bit streams. A negative USB test with an incorrect CRC polynomial produces a CRC16 error.
+- **Formal verification:** SymbiYosys and Z3 were used to prove engine safety properties with k-induction. These cover FIFO overflow/underflow, invalid pin drives (P19–P31), shift-counter bounds, halted state and waiting until the deadline. Three planted bugs were also used to check the proofs.
+- **Gate-level simulation:** the same top-level protocol tests passed on the hardened netlist according to the frozen-build results.
+
+Some of the more interesting issues the tests exposed:
+
+| Issue | How it was found |
+|---|---|
+| Shift counter overflow (32 + 32 wrapped to 0) | Random RTL/model comparison |
+| Incorrect simultaneous FIFO push/pop ordering in the model | Random testing |
+| LUT cells seeing state from earlier in the same tick in the model | Random testing |
+| Missing coverage of input edge polarity | Mutation testing |
+| I2C driver enabling before SDA was raised, causing a false START | Emulated slave |
+| Two late USB deadlines | `LATE` flag |
+| USB startup glitch caused by incorrect NRZI reset state | sigrok USB decoder |
+| Reserved CAN identifier 0x7FF used in a test | sigrok CAN decoder |
+| FIFO exposing unwritten storage after a burst read | Simulation unknown values (X) |
+
+The [test instructions](../test/README.md) explain how to reproduce the checks.
+
+## 4. Getting the design to fit
+
+The first version had four engines. It did not fit comfortably in the available area, so the design went through several iterations.
+
+| Version | Result |
+|---|---|
+| Four engines, four-word FIFOs | 1.105 mm² of cells in approximately 1.22 mm² of core area; global placement failed |
+| Three engines, two-word FIFOs | Around 52% utilization; DRC, LVS and antenna checks passed before the bit-pipe expansion |
+| First bit-pipe implementation | 0.80 mm² synthesized area; variable part-select configuration writes alone cost about 2,000 gates |
+| Larger bit pipe at 70% placement density | 41,864 initial routing violations; routing took four hours and the full run reached CI's six-hour limit |
+| Three engines with revised LUT3 bit pipes | 60.8% utilization after resizing; detailed routing failed |
+| Two engines with LUT3 bit pipes (frozen design) | 21.4k gates, 41.4% utilization, zero final detailed-routing violations; DRC, LVS, antenna and gate-level checks passed |
+
+Area measurements also led to sharing the adder, source multiplexer and shifters across instructions. An earlier LUT4 design with 16 possible input sources cost 36% more area than the engine core it served. The extra choices were not used by the tested protocols, so the design moved to LUT3 cells with eight sources.
+
+The trade-off was keeping the programmable bit pipe and dropping the third engine, rather than keeping more engines with less flexible logic.
+
+### Final layout results
+
+| Measurement | Result |
+|---|---|
+| Slow corner (1.08 V, 125 °C) | 39.1 MHz maximum from post-route STA |
+| Typical corner (1.2 V, 25 °C) | 61.9 MHz |
+| Fast corner | 94.7 MHz |
+| Sign-off frequency | 33 MHz, no setup or hold violations |
+| Complete layout flow | 2 h 17 min |
+
+The firmware uses ticks rather than a fixed clock rate, so the timing divisors can be recalculated. For example, USB low-speed uses 22 ticks per bit at 33 MHz. A 48 MHz demo clock is expected to be within the typical-corner estimate, but has not been demonstrated on fabricated silicon.
+
+## 5. What is still missing?
+
+USB and CAN are currently transmit-only. I also left 10BASE-T out of this version because of the clock and oscillator precision it requires. The SPI host clock is limited to clk/10, so continuous streams depend on keeping the two-word FIFOs fed. Output-only pins reset low; protocols that need an idle-high output should use the bidirectional pins as documented.
+
+The current results are from simulation, formal verification and the layout flow. Actual silicon and external-device testing are still needed.
+
+## AI use
+
+Claude and OpenAI tools assisted with research, implementation, debugging, testing and editing the documentation. The [AI use log](AI_USE.md) records the contributions and review status. The results above are drawn from the repository's existing tests and layout reports.

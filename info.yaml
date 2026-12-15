@@ -3,7 +3,7 @@ project:
   title:        "Rosetta"      # Project title
   author:       "Arya Upadhyay"      # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Three deadline-timed protocol engines with host SPI and banked instruction memory"      # One line description of what your project does
+  description:  "Two programmable protocol engines with deadline timing, configurable bit pipes and host SPI"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     33000000       # Clock frequency in Hz (or 0 if not applicable)
 
