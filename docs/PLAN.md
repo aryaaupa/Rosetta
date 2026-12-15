@@ -14,7 +14,8 @@ Submission deadline recorded in the original plan: January 18, 2027, 23:59 AoE.
 
 - Review the final documentation and AI-use log.
 - Check the latest CI results and submission artifacts against the frozen RTL.
-- Prepare a short demonstration and complete the competition submission form.
+- Run and verify the [bit-pipe benchmark](BENCHMARKS.md) and experimental USB receive tests.
+- Follow the [demo and submission checklist](DEMO.md), including CI recovery, FPGA feasibility and an independent firmware challenge.
 - Treat FPGA or physical-device testing, USB RX and other protocol extensions as future work unless completed and verified.
 
 See [WRITEUP.md](WRITEUP.md) for design decisions and reported results.

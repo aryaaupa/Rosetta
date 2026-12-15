@@ -39,12 +39,19 @@ These are simulation and layout results, not measurements from fabricated silico
 
 For programming details, see the [instruction set](docs/ISA.md), [execution semantics](docs/SEMANTICS.md) and [register map](docs/REGISTERS.md).
 
+## Benchmark and demo
+
+- [Bit-pipe benchmark](docs/BENCHMARKS.md) — compares NRZI encoding in the bit pipe and software on the same engine.
+- [Demo and submission checklist](docs/DEMO.md) — reproducibility, independent firmware challenge and FPGA plan.
+- [Experimental raw USB receiver](firmware/experiments/usb_ls_raw_rx.ros) — initial NRZI capture only; not a full USB receiver. New model tests await execution.
+
 ## Run the tests
 
 Install Icarus Verilog, sigrok-cli and the Python dependencies, preferably in a virtual environment.
 
 ```sh
 python -m pip install -r test/requirements.txt
+python tools/benchmark.py
 PYTHONPATH=tools python -m pytest test/unit -q
 make -C test
 make -C test/engine

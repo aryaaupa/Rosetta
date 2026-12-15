@@ -1,0 +1,17 @@
+; Experimental raw NRZI receiver at 33 MHz (22 ticks per bit).
+; One-shot: capture the first 16 raw bits after idle J -> K.
+; Input is D+ (J=0 for USB low-speed). Not a complete USB receiver:
+; no D- / SE0, stuffing removal, CRC, packet parser or turnaround logic.
+; Configure cell0 = XNOR(pin, Q1), combinational; cell1 = pin,
+; registered on strobe. IN_RIGHT=1, AUTOPUSH=1, PUSH_THRESH=8.
+.program usb_ls_raw_rx
+    set x, 22
+    set y, 15
+    wait 1 pin 0
+    tick now+11
+sample:
+    tick wait
+    in lut, 1 pipe
+    tick dl+x
+    jmp y--, sample
+    wait 1 flag 7
